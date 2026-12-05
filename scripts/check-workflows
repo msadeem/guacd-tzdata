@@ -97,6 +97,13 @@ for wf in wfs:
 ci = read(".github/workflows/ci.yml")
 if ci:
     cl = ci.splitlines()
+    # on a pull request, check out the PR head commit, not GitHub's synthetic merge commit (its author is not a noreply identity)
+    n_co = ci.count("actions/checkout@")
+    n_ref = len(re.findall(r"^\s+ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}$", ci, re.M))
+    if n_co == 0 or n_ref != n_co:
+        err("ci.yml: every checkout must use 'ref: ${{ github.event.pull_request.head.sha || github.sha }}' (found %d of %d)" % (n_ref, n_co))
+    if ci.count("persist-credentials: false") != n_co:
+        err("ci.yml checkout lacks persist-credentials: false")
     ctrig = [l.strip() for l in block(cl, r"on:", 0)]
     if ctrig != ["pull_request:", "push:", "branches: [main]"]:
         err("ci.yml triggers must be exactly pull_request and push on main, found %s" % ctrig)
