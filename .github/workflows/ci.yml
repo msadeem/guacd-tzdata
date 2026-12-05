@@ -31,17 +31,52 @@ jobs:
 
   build-and-gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Source mode needs the classic (graphdriver) image store: only there the image ID equals the config
+      # digest that the gate and the push binding use. Do not rely on the runner default: switch it off
+      # explicitly, restart docker and prove the result.
+      - name: Use the classic image store
+        run: |
+          f=/etc/docker/daemon.json
+          sudo mkdir -p /etc/docker
+          if sudo test -s "$f"; then cur="$(sudo cat "$f")"; else cur='{}'; fi
+          printf '%s' "$cur" | jq '.features = ((.features // {}) + {"containerd-snapshotter": false})' | sudo tee "$f" > /dev/null
+          sudo systemctl restart docker
+          status="$(docker info --format '{{.DriverStatus}}')"
+          echo "DriverStatus: $status"
+          if [ -z "$status" ] || printf '%s' "$status" | grep -q 'io.containerd.snapshotter'; then
+            echo "the classic image store is not active" >&2
+            exit 1
+          fi
+
       - name: Set up buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: docker
+      # Source mode: stage 1 builds guacd 1.6.0 from source with patches 0001-0004 (upstream's own
+      # Dockerfile). Pinned and checked against constants of the script: the source commit and tree, the
+      # patch files, the library commits, the Alpine image digest and the apk package lists (pins/).
+      # It needs network access to github.com and the Alpine 3.18 mirrors.
+      - name: Stage 1 source base (patched)
+        run: |
+          export GUACD_SOURCE_RECORD_DIR="$RUNNER_TEMP/source-record"
+          scripts/build-guacd-source-base patched
+          id="$(sed -n 's/^image_id=//p' "$GUACD_SOURCE_RECORD_DIR/source-base-patched.record")"
+          if [ -z "$id" ]; then
+            echo "the stage-1 record holds no image_id" >&2
+            exit 1
+          fi
+          {
+            echo "GUACD_SOURCE_RECORD_DIR=$GUACD_SOURCE_RECORD_DIR"
+            echo "GUACD_SOURCE_BASE_ID=$id"
+            echo "GUACD_EXPECT_MODE=patched-source"
+          } >> "$GITHUB_ENV"
       - name: Build (no login, no push)
         run: scripts/build-guacd-image guacd-tzdata:ci
-      - name: Gate (stages 1 to 4)
-        run: scripts/guacd-image-gate guacd-tzdata:ci "$(cat BASE)"
+      - name: Gate (stages 1 to 4, source mode)
+        run: scripts/guacd-image-gate guacd-tzdata:ci "$GUACD_SOURCE_BASE_ID"

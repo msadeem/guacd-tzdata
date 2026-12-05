@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""guacd-base-equivalence -- prove two guacd images are the same except for what is expected.
+
+  scripts/guacd-base-equivalence collect <image-ref> <out.json>      (needs Docker; reads the image)
+  scripts/guacd-base-equivalence compare <reference.json> <candidate.json> [--expect-rdp-client-diff] [--expect-0004-abi-diff [--published-control <control.json> --control-image-id <id>]] [--expect-rdp-client-only] [--expect-content-identical] [--allow-pins <SOURCE-PINS>]
+  scripts/guacd-base-equivalence check-collection <collected.json>
+  scripts/guacd-base-equivalence elf-info <file>                     (SONAME and NEEDED of one ELF file)
+
+Metric classes (each compared exactly):
+  apk            `apk info -v`, sorted
+  files          every path with file type, mode and owner (/proc, /sys, /dev and the mounts
+                 Docker adds at run time are not part of an image and are left out)
+  libs           SONAME and NEEDED of every .so under /lib, /usr/lib and /opt/guacamole, and
+                 the version in its file name
+  ldd            `ldd` of guacd and of each libguac-client-*.so (load addresses removed)
+  guacd_version  `guacd -v`
+  freerdp        the FreeRDP library files and the version in its pkg-config files
+  plugins        the protocol plugin set (libguac-client-*.so)
+  config         the 11 config fields a container takes from an image (Labels may differ)
+  nc             the nc binary: path, link target, first help line
+  musl           the musl package and its loader file
+
+Expected differences, never hidden: with --expect-rdp-client-diff (PATCHED vs CONTROL) the
+SHA-256 of libguac-client-rdp.so.0.0.0 may differ and MUST differ (identical content exits 1: the
+patch is then not in the binary); the difference is attributed to the SOURCE-PINS patch list. Without it that SHA-256 is printed for information only.
+--expect-0004-abi-diff (patch 0004 = upstream b8e4a4df, GUACAMOLE-1998): guac_rwlock shrinks, struct guac_client and
+struct guac_rdp_client embed it by value, so every user of the changed header is recompiled. EVERY regular file of both
+images that the scope covers is content-hashed (collect: "file_sha256"; "elf_files" lists those with ELF magic). SCOPE (an
+explicit, reviewed limit): every regular file under /opt/guacamole (entrypoint, scripts, headers, configs) plus every ELF
+file anywhere; all other files are compared by metadata only (name, type, mode, owner: the `files` class), so a
+content-only change of a non-ELF file outside /opt/guacamole is NOT detected. Content may differ ONLY at exactly
+  opt/guacamole/lib/libguac.so.*                        (MUST differ: identical means 0004 is not in the image)
+  opt/guacamole/lib/libguac-client-*.so.*               (the protocol plugins)
+  opt/guacamole/lib/freerdp2/libguacai-client.so*       (includes rdp.h; embeds guac_rwlock before message_lock)
+  opt/guacamole/sbin/guacd                              (reads client->connected_users)
+  opt/guacamole/include/guacamole/rwlock.h              (the installed header 0004 itself changes)
+  opt/guacamole/lib/libguac.a, libguac-client-*.a       (static archives: the same compiled code as the allowed .so files)
+Everything else (libguac-terminal, libguac-common-svc-client, FreeRDP, musl, busybox, scripts) is strict: a differing or
+one-sided hash is a DIFF. Images collected by an older version of this script (no file_sha256) are refused.
+With --published-control <control.json> the reference is the PUBLISHED image (a different build of the dependencies, e.g.
+FreeRDP embeds __DATE__/__TIME__) and the control is this pipeline's CONTROL image: every difference of candidate vs
+reference outside the allowed set must be a difference where the candidate content EQUALS the CONTROL content (so
+CONTROL-vs-published differences are tolerated, anything else fails), and libguac.so must differ between CONTROL and candidate.
+--published-control must come with --control-image-id <this run's CONTROL image ID>: the control collection must be
+complete and be of exactly that image, else exit 1.
+--expect-content-identical (noise baseline: CONTROL vs a rebuild of CONTROL): no hashed file may differ at all.
+--expect-rdp-client-only (a 0001-0003 build vs CONTROL): every hashed file strict, only libguac-client-rdp.so.* and libguac-client-rdp.a may differ.
+collect fails (exit 2) when the image lacks a required ELF file (guacd, libguac, each plugin, libguacai-client,
+libguac-common-svc-client, busybox, the musl loader, libfreerdp2, libwinpr2) or when a regular file of the `files` class
+has no hash; docker, find and tar errors are never ignored. `check-collection <json>` re-runs those checks on a collection.
+--allow-pins applies the ONE accepted dependency difference of SOURCE-PINS (allow.diff.apk, also a
+constant of this script): exactly that apk version change, and only the paths of the package in
+the apk databases plus the symlinks update-ca-certificates creates in /etc/ssl/certs/ (root:root, mode 777,
+named <8 hex>.<n> or *.pem); every allowed line is printed as "allowed: <line>". It is for comparisons against
+the upstream base and the published final image only; it is refused (exit 1) when the reference does
+not hold exactly the old version and the candidate exactly the new one, so PATCHED vs CONTROL (both
+new) cannot use it. Any other difference still fails.
+Exit 0 equivalent, 1 differences, 2 usage or collection error.
+"""
+import hashlib
+import io
+import json
+import re
+import struct
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+COMPARED_CONFIG_KEYS = ["Env", "Cmd", "Entrypoint", "User", "Volumes", "WorkingDir", "ExposedPorts",
+                        "StopSignal", "Healthcheck", "OnBuild", "Shell"]
+CLASSES = ["apk", "files", "libs", "ldd", "guacd_version", "freerdp", "plugins", "config", "nc", "musl"]
+RDP_LIB = "opt/guacamole/lib/libguac-client-rdp.so.0.0.0"
+# --expect-0004-abi-diff: the files (tar member names, no leading slash) whose content may differ
+LIBGUAC_RE = re.compile(r"^opt/guacamole/lib/libguac\.so\.[0-9.]+$")
+RDP_PLUGIN_RE = re.compile(r"^opt/guacamole/lib/libguac-client-rdp\.so\.[0-9.]+$")
+# patches 0001-0003 change rdp.c, so the rdp plugin's static archive differs too (exactly this one .a)
+RDP_ONLY_ALLOWED_RE = [RDP_PLUGIN_RE, re.compile(r"^opt/guacamole/lib/libguac-client-rdp\.a$")]
+ABI_ALLOWED_RE = [LIBGUAC_RE, re.compile(r"^opt/guacamole/lib/libguac-client-[a-z0-9]+\.so\.[0-9.]+$"),
+                  re.compile(r"^opt/guacamole/lib/freerdp2/libguacai-client\.so[.0-9]*$"),
+                  re.compile(r"^opt/guacamole/sbin/guacd$"),
+                  re.compile(r"^opt/guacamole/include/guacamole/rwlock\.h$"),
+                  # the static archives hold the same compiled code as the allowed .so files (libguac-terminal.a stays strict;
+                  # this relies on a deterministic Alpine ar, which the real collect on an isolated Docker host confirms)
+                  re.compile(r"^opt/guacamole/lib/libguac\.a$"), re.compile(r"^opt/guacamole/lib/libguac-client-[a-z0-9]+\.a$")]
+# content-hash scope: every regular file under /opt/guacamole plus every ELF file anywhere; all other files are compared
+# by metadata only (the `files` class: name, type, mode, owner). An explicit, reviewed limit (README).
+HASH_ROOT = "opt/guacamole/"
+# every collection must hold these ELF files (collect fails closed otherwise)
+REQUIRED_ELF_RE = [r"^opt/guacamole/sbin/guacd$", r"^opt/guacamole/lib/libguac\.so\.[0-9.]+$",
+                   r"^opt/guacamole/lib/libguac-client-rdp\.so\.[0-9.]+$", r"^opt/guacamole/lib/libguac-client-ssh\.so\.[0-9.]+$",
+                   r"^opt/guacamole/lib/libguac-client-vnc\.so\.[0-9.]+$", r"^opt/guacamole/lib/libguac-client-telnet\.so\.[0-9.]+$",
+                   r"^opt/guacamole/lib/freerdp2/libguacai-client\.so", r"^opt/guacamole/lib/freerdp2/libguac-common-svc-client\.so",
+                   r"^bin/busybox$", r"^lib/ld-musl-x86_64\.so\.1$",
+                   r"^opt/guacamole/lib/libfreerdp2\.so\.[0-9.]+$", r"^opt/guacamole/lib/libwinpr2\.so\.[0-9.]+$"]
+# The one dependency difference the owner accepted (2026-12-04), also pinned in SOURCE-PINS as
+# allow.diff.apk; --allow-pins refuses a SOURCE-PINS value that differs from this constant.
+ALLOWED_APK_DIFF = "ca-certificates:20241121-r1->20261020-r0"
+# update-ca-certificates trigger output in /etc/ssl/certs/: root-owned 777 symlinks named <8 hex>.<n> or *.pem
+TRIGGER_LINK = re.compile(r"^/etc/ssl/certs/(?:[0-9a-f]{8}\.[0-9]+|[^/]+\.pem)\|symbolic link\|777\|root:root$")
+SKIP_FILES = ("/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/.dockerenv")
+
+
+def die(msg, code=2):
+    print(msg)
+    sys.exit(code)
+
+
+# ---------------------------------------------------------------- ELF
+def elf_info(data):
+    """SONAME and NEEDED of a little-endian ELF64 shared object; None when it is not one."""
+    if data[:4] != b"\x7fELF" or len(data) < 64 or data[4] != 2 or data[5] != 1:
+        return None
+    shoff, = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x3A)
+    dyn = None
+    secs = []
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if o + 64 > len(data):
+            return None
+        name, typ, flags, addr, off, size, link, info, align, entsize = struct.unpack_from("<IIQQQQIIQQ", data, o)
+        secs.append((typ, off, size, link))
+    for typ, off, size, link in secs:
+        if typ == 6:  # SHT_DYNAMIC
+            dyn = (off, size, link)
+    if dyn is None:
+        return {"soname": None, "needed": []}
+    off, size, link = dyn
+    stroff, strsize = secs[link][1], secs[link][2]
+    strtab = data[stroff:stroff + strsize]
+
+    def s(n):
+        end = strtab.index(b"\0", n)
+        return strtab[n:end].decode("latin-1")
+
+    soname, needed = None, []
+    for k in range(0, size, 16):
+        tag, val = struct.unpack_from("<qQ", data, off + k)
+        if tag == 0:
+            break
+        if tag == 1:
+            needed.append(s(val))
+        elif tag == 14:
+            soname = s(val)
+    return {"soname": soname, "needed": sorted(needed)}
+
+
+# ---------------------------------------------------------------- apk database
+def owned_files(db_text, package):
+    """Absolute paths the apk database lists for `package` (P: name, F: directory, R: file)."""
+    out, cur, d = [], None, ""
+    for ln in db_text.splitlines() + [""]:
+        if not ln:
+            cur, d = None, ""
+        elif ln.startswith("P:"):
+            cur = ln[2:]
+        elif ln.startswith("F:"):
+            d = ln[2:]
+        elif ln.startswith("R:") and cur == package:
+            out.append("/" + (d + "/" if d else "") + ln[2:])
+    return sorted(out)
+
+
+def parse_allowance(pins_path):
+    """(package, old, new) from SOURCE-PINS allow.diff.apk, cross-checked with ALLOWED_APK_DIFF."""
+    vals = [l.split("=", 1)[1] for l in open(pins_path).read().splitlines() if l.startswith("allow.diff.apk=")]
+    if len(vals) != 1 or vals[0] != ALLOWED_APK_DIFF:
+        die("allowance: SOURCE-PINS allow.diff.apk is %s, the script constant is %s" % (vals, ALLOWED_APK_DIFF))
+    m = re.match(r"^([a-z0-9][a-z0-9+._-]*):(.+)->(.+)$", ALLOWED_APK_DIFF)
+    return m.group(1), m.group(2), m.group(3)
+
+
+def apply_allowance(ref, cand, allow):
+    """Returns (ref', cand') with exactly the pinned apk version change and exactly the paths of that
+    package removed from the compared lists. Anything else is left in, and so still fails."""
+    pkg, old, new = allow
+    ref_apk, cand_apk = list(ref.get("apk") or []), list(cand.get("apk") or [])
+    same_pkg = lambda lst: [x for x in lst if x.startswith(pkg + "-") and re.match(r"^\d", x[len(pkg) + 1:])]
+    if same_pkg(ref_apk) != ["%s-%s" % (pkg, old)] or same_pkg(cand_apk) != ["%s-%s" % (pkg, new)]:
+        die("allowance: not applicable; the reference must hold exactly %s-%s and the candidate exactly %s-%s (found %s and %s)"
+            % (pkg, old, pkg, new, same_pkg(ref_apk), same_pkg(cand_apk)), 1)
+    r, c = dict(ref), dict(cand)
+    r["apk"] = [x for x in ref_apk if x != "%s-%s" % (pkg, old)]
+    c["apk"] = [x for x in cand_apk if x != "%s-%s" % (pkg, new)]
+    owned = set(ref.get("apk_files") or []) | set(cand.get("apk_files") or [])
+
+    def path_of(line):
+        return line.split("|", 1)[0]
+
+    def allowed(line):
+        # (a) a path the package owns in either image's apk database, or (b) a trigger-made link
+        return path_of(line) in owned or bool(TRIGGER_LINK.match(line))
+
+    fa, fb = ref.get("files") or [], cand.get("files") or []
+    only = set(fa) ^ set(fb)
+    for l in sorted(only):
+        if allowed(l):
+            print("allowed: %s" % l)
+    r["files"] = [l for l in fa if l not in only or not allowed(l)]
+    c["files"] = [l for l in fb if l not in only or not allowed(l)]
+    return r, c
+
+
+# ---------------------------------------------------------------- collect
+def docker(args, stdin=None, binary=False):
+    p = subprocess.run(["docker"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, input=stdin)
+    if p.returncode != 0:
+        die("collect: docker %s failed: %s" % (" ".join(args[:3]), p.stderr.decode("utf-8", "replace").strip()[:300]))
+    return p.stdout if binary else p.stdout.decode("utf-8", "replace")
+
+
+def hash_tar(tar_path):
+    """({path: sha256}, sorted ELF paths) of a tar FILE (streamed, never held in memory). Hashed: every regular file
+    under /opt/guacamole and every ELF file anywhere (hardlinks resolved); other files are not hashed (metadata only)."""
+    hashes, elf, links = {}, set(), []
+    with tarfile.open(tar_path, mode="r:") as t:
+        for mem in t:
+            n = mem.name.lstrip("/")
+            if mem.islnk():
+                links.append((n, mem.linkname.lstrip("/")))
+            elif mem.isreg():
+                h, first, f = hashlib.sha256(), None, t.extractfile(mem)
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    if first is None:
+                        first = chunk[:4]
+                    h.update(chunk)
+                hashes[n] = h.hexdigest()
+                if first == b"\x7fELF":
+                    elf.add(n)
+    for n, target in links:  # a hardlink is another name of the same content
+        if target in hashes:
+            hashes[n] = hashes[target]
+            if target in elf:
+                elf.add(n)
+        else:
+            die("collect: hardlink %s points at %s, which is not in the archive" % (n, target))
+    keep = {k: hashes[k] for k in sorted(hashes) if "/" + k not in SKIP_FILES and (k.startswith(HASH_ROOT) or k in elf)}
+    return keep, sorted(k for k in elf if k in keep)
+
+
+def collection_problems(m, reverse=False):
+    """What a complete collection must hold; the list of problems (empty = complete)."""
+    probs = []
+    fh, elf = m.get("file_sha256"), m.get("elf_files")
+    if not fh or elf is None:
+        return ["file_sha256/elf_files missing (collect with the current script)"]
+    for rx in REQUIRED_ELF_RE:
+        if not any(re.match(rx, k) for k in elf):
+            probs.append("required ELF file %s is missing" % rx)
+    for pl in m.get("plugins") or []:
+        if not any(k.startswith("opt/guacamole/lib/" + pl + ".") for k in elf):
+            probs.append("plugin %s has no ELF file" % pl)
+    listed = set()
+    for ln in m.get("files") or []:
+        path, typ = ln.split("|")[0], ln.split("|")[1] if ln.count("|") >= 3 else ""
+        if typ.startswith("regular"):
+            listed.add(path.lstrip("/"))
+            if path.lstrip("/").startswith(HASH_ROOT) and path.lstrip("/") not in fh and path not in SKIP_FILES:
+                probs.append("the files class lists the regular file %s under /opt/guacamole but it has no hash" % path)
+    if reverse:  # every hashed path must be a regular file of the files class (the two views of the image agree)
+        for k in fh:
+            if k not in listed:
+                probs.append("the hashed file %s is not a regular file of the files class" % k)
+                break
+    return probs
+
+
+def run_in(image, script, binary=False):
+    return docker(["run", "--rm", "--platform", "linux/amd64", "--user", "root", "--entrypoint", "sh", image, "-c", script], binary=binary)
+
+
+def run_in_file(image, script, path):
+    """Run a script in the image and stream its stdout (a tar) to <path>; no output is held in memory."""
+    with open(path, "wb") as f:
+        p = subprocess.run(["docker", "run", "--rm", "--platform", "linux/amd64", "--user", "root", "--entrypoint", "sh", image, "-c", script],
+                           stdout=f, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        die("collect: docker run failed: %s" % p.stderr.decode("utf-8", "replace").strip()[:300])
+
+
+def norm_ldd(text):
+    return sorted(set(re.sub(r"\s*\(0x[0-9a-f]+\)", "", ln).strip() for ln in text.splitlines() if ln.strip()))
+
+
+def collect(image, out):
+    tmpdir = tempfile.mkdtemp(prefix="eqcollect-")
+    try:  # the temporary directory (rootfs tars) is removed on every path, failures included
+        _collect(image, out, tmpdir)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _collect(image, out, tmpdir):
+    m = {}
+    m["image_id"] = docker(["image", "inspect", "--format", "{{.Id}}", image]).strip()
+    m["apk"] = sorted(run_in(image, "apk info -v").split())
+    m["apk_files"] = owned_files(run_in(image, "cat /lib/apk/db/installed"), "ca-certificates")
+    stat = run_in(image, "set -e; find / -xdev -exec stat -c '%n|%F|%a|%U:%G' {} +")
+    m["files"] = sorted(ln for ln in stat.splitlines()
+                        if ln and ln.split("|")[0] not in SKIP_FILES and not ln.startswith(("/proc", "/sys", "/dev")))
+    # every .so: stream them as a tar and read the ELF dynamic section here (the image has no readelf).
+    # No error is hidden: set -e, and a failing find or tar fails the container, which fails the collection.
+    so_tar, all_tar = tmpdir + "/so.tar", tmpdir + "/all.tar"
+    run_in_file(image, "set -e; find /lib /usr/lib /opt/guacamole -xdev \\( -type f -o -type l \\) -name '*.so*' > /tmp/.eqso; "
+                       "tar -c -f - -T /tmp/.eqso", so_tar)
+    libs, content = {}, {}
+    with tarfile.open(so_tar, mode="r:") as t:
+        for mem in t:
+            n = mem.name.lstrip("/")
+            if mem.issym():
+                libs[n] = {"link": mem.linkname}
+            elif mem.isreg():
+                data = t.extractfile(mem).read()
+                info = elf_info(data)
+                if info is not None:
+                    libs[n] = info
+                    content[n] = hashlib.sha256(data).hexdigest()
+    m["libs"] = libs
+    m["content_sha256"] = content
+    # content hashes: every regular file under /opt/guacamole plus every ELF file anywhere (the rootfs tar is streamed to a
+    # temporary file); all other files are compared by metadata only. Hardlinks resolved; no error hidden.
+    run_in_file(image, "set -e; find / -xdev -type f > /tmp/.eqall; grep -v -E '^/(proc|sys|dev)/|^/tmp/[.]eq' /tmp/.eqall > /tmp/.eqlist; "
+                       "tar -c -f - -T /tmp/.eqlist", all_tar)
+    m["file_sha256"], m["elf_files"] = hash_tar(all_tar)
+    ldd = {}
+    out_ldd = run_in(image, "export LD_LIBRARY_PATH=/opt/guacamole/lib; for f in /opt/guacamole/sbin/guacd /opt/guacamole/lib/libguac-client-*.so; do "
+                            "echo \"== $f\"; ldd $f 2>&1; done")
+    cur = None
+    for ln in out_ldd.splitlines():
+        if ln.startswith("== "):
+            cur = ln[3:]
+            ldd[cur] = []
+        elif cur:
+            ldd[cur].append(ln)
+    m["ldd"] = {k: norm_ldd("\n".join(v)) for k, v in ldd.items()}
+    m["guacd_version"] = run_in(image, "LD_LIBRARY_PATH=/opt/guacamole/lib /opt/guacamole/sbin/guacd -v 2>&1").strip()
+    m["freerdp"] = {
+        "files": sorted(run_in(image, "ls /opt/guacamole/lib | grep -E '^lib(freerdp|winpr)'").split()),
+        "pc": sorted(run_in(image, "grep -H '^Version:' /opt/guacamole/lib/pkgconfig/*.pc").split("\n")),
+    }
+    m["plugins"] = sorted(run_in(image, "ls /opt/guacamole/lib | grep -E '^libguac-client-.*\\.so$'").split())
+    cfg = json.loads(docker(["image", "inspect", image]))[0].get("Config") or {}
+    m["config"] = {k: (cfg.get(k) or None) for k in COMPARED_CONFIG_KEYS}
+    m["nc"] = run_in(image, "p=$(command -v nc); echo \"$p\"; readlink -f \"$p\"; nc --help 2>&1 | head -n 1").strip()
+    m["musl"] = {"apk": run_in(image, "apk info -v musl").strip(), "loader": run_in(image, "ls /lib | grep ld-musl").strip()}
+    m["rdp_client_sha256"] = content.get(RDP_LIB, "")
+    problems = collection_problems(m, reverse=True)
+    if problems:
+        die("collect: %s is not a complete collection: %s" % (image, "; ".join(problems[:6])))
+    with open(out, "w") as f:
+        json.dump(m, f, indent=1, sort_keys=True)
+    print("ok: collected %s (%d files, %d libraries)" % (image, len(m["files"]), len(libs)))
+
+
+# ---------------------------------------------------------------- compare
+def diff_lists(a, b):
+    sa, sb = set(a), set(b)
+    return sorted(sa - sb), sorted(sb - sa)
+
+
+def content_problems(ref, cand, allowed, must_differ_libguac, control=None):
+    """File-content problems (empty = ok). allowed: regexes of the paths that may differ. control: the
+    CONTROL collection when the reference is the published image."""
+    ea, eb = ref.get("file_sha256"), cand.get("file_sha256")
+    if not ea or not eb:
+        return ["content: file_sha256 missing from %s (collect with the current script)" % ("reference" if not ea else "candidate")]
+    ec = None
+    if control is not None:
+        ec = control.get("file_sha256")
+        if not ec:
+            return ["content: file_sha256 missing from the control"]
+    probs = []
+    diffs = sorted(k for k in set(ea) | set(eb) if ea.get(k) != eb.get(k))
+    strict = [k for k in diffs if not any(r.match(k) for r in allowed)]
+    if ec is not None:  # reference = published: tolerate only differences the CONTROL shows identically
+        strict = [k for k in strict if not (k in ec and k in eb and ec[k] == eb[k])]
+    if strict:
+        probs.append("content: files differ outside the allowed set%s: %s%s" % (
+            " (and not identical to the CONTROL)" if ec is not None else "", strict[:5], " (+%d more)" % (len(strict) - 5) if len(strict) > 5 else ""))
+    if must_differ_libguac:
+        base = ec if ec is not None else ea
+        lg = sorted(k for k in set(base) | set(eb) if LIBGUAC_RE.match(k))
+        if not lg:
+            probs.append("content: no libguac.so.* file in the images")
+        elif any(k not in base or k not in eb for k in lg):
+            probs.append("content: libguac.so.* is present in only one image: %s" % lg)
+        elif all(base[k] == eb[k] for k in lg):
+            probs.append("content: libguac.so is identical (%s) although patch 0004 must change it; 0004 is not in the candidate" % ", ".join(k.rsplit("/", 1)[1] + " " + base[k][:12] for k in lg))
+    return probs
+
+
+def compare(ref, cand, expect_rdp_diff, allow=None, expect_abi=False, control=None, rdp_only=False, identical=False):
+    problems = []
+    if allow is not None:
+        ref, cand = apply_allowance(ref, cand, allow)
+    for cls in CLASSES:
+        a, b = ref.get(cls), cand.get(cls)
+        if a is None or b is None:
+            problems.append("%s: missing from %s" % (cls, "reference" if a is None else "candidate"))
+            continue
+        if a == b:
+            continue
+        if isinstance(a, list) and isinstance(b, list):
+            only_a, only_b = diff_lists(a, b)
+            problems.append("%s: only in reference %s; only in candidate %s" % (cls, only_a[:5], only_b[:5]))
+        elif isinstance(a, dict) and isinstance(b, dict):
+            keys = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+            problems.append("%s: differs at %s" % (cls, keys[:5]))
+        else:
+            problems.append("%s: reference %r, candidate %r" % (cls, a, b))
+    ra, rb = ref.get("rdp_client_sha256", ""), cand.get("rdp_client_sha256", "")
+    if expect_abi:
+        problems += content_problems(ref, cand, ABI_ALLOWED_RE, True, control)
+    if rdp_only:
+        problems += content_problems(ref, cand, RDP_ONLY_ALLOWED_RE, False)
+    if identical:
+        problems += content_problems(ref, cand, [], False)
+    if problems:
+        print("\n".join("DIFF " + p for p in problems))
+        print("equivalence: %d metric class(es) differ" % len(problems))
+        sys.exit(1)
+    if expect_abi:
+        ea, eb = ref["file_sha256"], cand["file_sha256"]
+        d = sorted(k for k in set(ea) | set(eb) if ea.get(k) != eb.get(k) and any(r.match(k) for r in ABI_ALLOWED_RE))
+        print("note: patch 0004 changed files inside the allowed set: %s" % ", ".join(d))
+    if expect_rdp_diff:
+        if ra and rb and ra != rb:
+            print("note: libguac-client-rdp.so.0.0.0 content differs (reference %s, candidate %s); attributed to the SOURCE-PINS patch list" % (ra[:12], rb[:12]))
+            others = sorted(k for k in set(ref.get("content_sha256", {})) | set(cand.get("content_sha256", {}))
+                            if k != RDP_LIB and ref.get("content_sha256", {}).get(k) != cand.get("content_sha256", {}).get(k))
+            print("info: %d other shared object(s) differ in content%s" % (len(others), (": " + ", ".join(others[:5])) if others else ""))
+        else:
+            print("DIFF rdp_client: libguac-client-rdp.so.0.0.0 content is identical (reference %s, candidate %s) although the patch must change it" % (ra[:12], rb[:12]))
+            sys.exit(1)
+    else:
+        print("info: libguac-client-rdp.so.0.0.0 sha256 reference %s, candidate %s (not compared)" % (ra[:12], rb[:12]))
+    print("ok: equivalent (%s)" % ", ".join(CLASSES))
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) == 3 and a[0] == "collect":
+        collect(a[1], a[2])
+    elif len(a) >= 3 and a[0] == "compare":
+        rest, flag, allow, abi, ctl, rdponly, ident, ctl_id = a[3:], False, None, False, None, False, False, None
+        while rest:
+            if rest[0] == "--expect-rdp-client-diff":
+                flag, rest = True, rest[1:]
+            elif rest[0] == "--expect-0004-abi-diff":
+                abi, rest = True, rest[1:]
+            elif rest[0] == "--expect-rdp-client-only":
+                rdponly, rest = True, rest[1:]
+            elif rest[0] == "--expect-content-identical":
+                ident, rest = True, rest[1:]
+            elif rest[0] == "--published-control" and len(rest) >= 2:
+                ctl, rest = json.load(open(rest[1])), rest[2:]
+            elif rest[0] == "--control-image-id" and len(rest) >= 2:
+                ctl_id, rest = rest[1], rest[2:]
+            elif rest[0] == "--allow-pins" and len(rest) >= 2:
+                allow, rest = parse_allowance(rest[1]), rest[2:]
+            else:
+                print(__doc__)
+                sys.exit(2)
+        if (ctl is not None) != (ctl_id is not None) or (ctl is not None and not abi):
+            print(__doc__)
+            sys.exit(2)
+        if ctl is not None:  # the control must be a complete collection of THIS run's CONTROL image
+            cp = collection_problems(ctl)
+            if cp:
+                die("published-control: the control collection is not complete: %s" % "; ".join(cp[:4]), 1)
+            if ctl.get("image_id") != ctl_id:
+                die("published-control: the control collection is of image %s, this run's CONTROL is %s" % (ctl.get("image_id"), ctl_id), 1)
+        compare(json.load(open(a[1])), json.load(open(a[2])), flag, allow, abi, ctl, rdponly, ident)
+    elif len(a) == 2 and a[0] == "check-collection":
+        probs = collection_problems(json.load(open(a[1])))
+        if probs:
+            die("check-collection: " + "; ".join(probs[:6]), 1)
+        print("ok: collection is complete")
+    elif len(a) == 2 and a[0] == "elf-info":
+        info = elf_info(open(a[1], "rb").read())
+        if info is None:
+            die("elf-info: %s is not a little-endian ELF64 file" % a[1], 1)
+        print(json.dumps(info, sort_keys=True))
+    else:
+        print(__doc__)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

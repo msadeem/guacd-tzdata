@@ -1,0 +1,20 @@
+diff --git a/src/protocols/rdp/rdp.c b/src/protocols/rdp/rdp.c
+index f0741580c604a923c5d3131d8e82068a2bc6fa7b..337237f8d6be0ea13cc826fedc4656a4f468c6d1 100644
+--- a/src/protocols/rdp/rdp.c
++++ b/src/protocols/rdp/rdp.c
+@@ -625,6 +625,15 @@ static int guac_rdp_handle_connection(guac_client* client) {
+              * being sent), aborting later if FreeRDP event handling fails */
+             if (!guac_rdp_handle_events(rdp_client)) {
+                 wait_result = -1;
++
++                /* Keep the 1.6.0 mapping of a server-initiated disconnect
++                 * (sign-out, disconnect): FreeRDP fails event handling once
++                 * it has processed the Disconnect Provider Ultimatum */
++#ifdef HAVE_DISCONNECT_CONTEXT
++                connection_closing = freerdp_shall_disconnect_context(rdp_inst->context);
++#else
++                connection_closing = freerdp_shall_disconnect(rdp_inst);
++#endif
+                 break;
+             }
+ 

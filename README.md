@@ -1,35 +1,78 @@
 # guacd-tzdata
 
-A small container image: the upstream [`guacamole/guacd`](https://hub.docker.com/r/guacamole/guacd)
-image plus the Alpine `tzdata` package.
+A small container image: Apache Guacamole's `guacd` 1.6.0, built from source with a short,
+pinned patch list, plus the Alpine `tzdata` package.
 
 ## Why
 
-The upstream guacd image ships no time-zone database (no `/usr/share/zoneinfo`),
-so a requested time zone cannot be applied and every session runs as UTC. This
-image adds exactly one layer on top of a pinned upstream image: the `tzdata`
-package. Nothing else changes in behaviour (same user, same entrypoint); apart from
-the zone files, the layer only updates apk's own package records. When upstream ships a
-time-zone database, this image is no longer needed.
+The upstream [`guacamole/guacd`](https://hub.docker.com/r/guacamole/guacd) image ships no
+time-zone database (no `/usr/share/zoneinfo`), so a requested time zone cannot be applied
+and every session runs as UTC. This image adds the `tzdata` package in one layer on top of a base. It
+also fixes two defects in guacd 1.6.0 that upstream has fixed only after the 1.6.0 release:
+
+- the RDP client loop could keep running after a session ended (GUACAMOLE-2221, GUACAMOLE-2255, plus one small
+  local change that keeps the disconnect-reason mapping);
+- the guacd parent ran out of thread-specific-data keys as live connections accumulated, because every
+  read-write lock created one key (GUACAMOLE-1998).
+
+The base is therefore not the upstream image but the same upstream Dockerfile, run at the 1.6.0 commit
+with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0004`
+applied by a strict apply (no offset, no fuzz). The user, entrypoint and configuration are the upstream ones. When
+upstream ships a release with these fixes and a time-zone database, this image is no longer needed.
+
+The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004`. The base
+labels `guacd-tzdata.source.commit`, `.patches` and `.pins` record the upstream commit, the patch file hashes and the
+hash of `SOURCE-PINS`. The earlier upstream-plus-tzdata mode still exists in the scripts (labelled
+`upstream-tzdata`, patch set `none`); the workflows no longer use it.
+
+## What is pinned and what is only verified
+
+Pinned, and checked by the build before an image is used (`SOURCE-PINS`, again as constants of
+`scripts/build-guacd-source-base`; a mismatch stops the build):
+
+- the guacamole-server 1.6.0 commit and tree, the upstream Dockerfile and the files the patches touch (git blobs);
+- the four patch files (SHA-256) and the file contents after each patch;
+- the commit of each library built from source (FreeRDP 2.11.7, libssh2, libtelnet, libvncclient, libwebsockets);
+- the Alpine 3.18 base image (index digest) and its first layer;
+- the complete Alpine package set of the build stage and of the runtime stage (`pins/apk-builder.txt`,
+  `pins/apk-runtime.txt`; raw `apk info -v` output, sorted in the C locale): any added, removed or re-versioned
+  package fails the build. Regenerate them only on purpose, with the commands in `SOURCE-PINS`, and update the
+  SHA-256 values there and in the build script;
+- the tzdata version of the final layer, and the actions of the workflows (full commit SHAs).
+
+Verified, not reproduced: the Alpine 3.18 package index is still served and still changes (it already replaced one
+package), so the package lists above are a tripwire: when the mirror serves other versions the build fails and the lists
+must be re-qualified and re-pinned; the build never silently takes the new ones. Every publish is a fresh rebuild, not a
+copy of an earlier build: FreeRDP embeds `__DATE__`/`__TIME__`, so two builds of the same inputs differ in
+`libfreerdp2` and `libwinpr2` (five bytes each) and have different digests. What the gate proves about a publish is the
+structure of the image against the base built in the same run (one added layer holding only the allowlisted tzdata
+paths, an unchanged config, the mode and patch-set labels, a working zone database), not that the bytes equal an earlier
+qualified build.
 
 ## What is in the repository
 
-- `BASE`: the pinned upstream reference (a digest), the only place it is written.
-- `Dockerfile`, `scripts/build-guacd-image`: build the image (`linux/amd64` only).
+- `SOURCE-PINS`, `patches/`, `pins/`, `scripts/build-guacd-source-base`: stage 1, the source-built guacd base (see below).
+- `BASE`: the pinned upstream reference of the earlier upstream-plus-tzdata mode, the only place it is written.
+- `Dockerfile`, `scripts/build-guacd-image`: stage 2, add the tzdata layer on the stage-1 base (`linux/amd64` only).
+  `GUACD_SOURCE_BASE_ID` selects source mode; unset, the script builds on `BASE`.
 - `scripts/guacd-image-gate`, `scripts/guacd-layer-allowlist`: a gate that reads the
   built image, not the build log: the layers are the base's layers plus one, the added
   layer holds only allowlisted paths, the image config equals the base's in 11 fixed config fields (env, cmd,
   entrypoint, user, volumes, working directory, exposed ports, stop signal, healthcheck,
-  onbuild, shell; only labels may differ), and a container
-  shows the zone database working.
+  onbuild, shell; only labels may differ), the mode label is as expected, and a container
+  shows the zone database working. In source mode the base must be the recorded stage-1 image whose labels equal
+  `SOURCE-PINS`; nothing is pulled.
+- `scripts/guacd-base-equivalence`, `scripts/isolated-host-build-runbook`: the equivalence checks and the build
+  procedure used to qualify the patched base (see below).
 - `tests/guacd-image-gate-test.sh`: the gate's tests (hand-made layers and configs,
   plus a few real-image cases).
 - `scripts/check-public-hygiene`, `scripts/deny-patterns`: a scan for content that
   must not appear in a public repository.
-- `.github/workflows/ci.yml`: tests, then a build and gate run. It never pushes.
-- `.github/workflows/publish.yml`: manual only, `main` only. Builds, runs the gate,
-  pushes `ghcr.io/<owner>/guacd-tzdata:sha-<commit>` (never twice for one commit) and
+- `.github/workflows/ci.yml`: tests, then the same source-mode build and gate as the publish workflow. It never pushes.
+- `.github/workflows/publish.yml`: manual only, `main` only. Builds the patched source image (stage 1, then stage 2),
+  runs the gate, pushes `ghcr.io/<owner>/guacd-tzdata:sha-<commit>` (never twice for one commit) and
   attests the digest. A second, read-only job then runs a report-only vulnerability scan.
+  The build compiles guacd and FreeRDP, so a run takes much longer than the earlier tzdata-only build.
 
 ## Using the image
 
@@ -47,9 +90,89 @@ registry is needed for a public package):
 
 ## Local build
 
+The patched source image (needs Docker with the classic image store and the buildx builder `default` with the
+`docker` driver; see "Building in an isolated Docker host" below):
+
+    export GUACD_SOURCE_RECORD_DIR="$(mktemp -d)"
+    scripts/build-guacd-source-base patched
+    export GUACD_SOURCE_BASE_ID="$(sed -n 's/^image_id=//p' "$GUACD_SOURCE_RECORD_DIR/source-base-patched.record")"
+    scripts/build-guacd-image guacd-tzdata:local
+    GUACD_EXPECT_MODE=patched-source scripts/guacd-image-gate guacd-tzdata:local "$GUACD_SOURCE_BASE_ID"
+
+The earlier upstream-plus-tzdata mode (unset `GUACD_SOURCE_BASE_ID`):
+
     scripts/build-guacd-image guacd-tzdata:local
     scripts/guacd-image-gate guacd-tzdata:local "$(cat BASE)"
+
+Tests:
+
     tests/guacd-image-gate-test.sh
+
+## Source-built guacd base (patches 0001-0004)
+
+`SOURCE-PINS`, `patches/` and `scripts/build-guacd-source-base` build guacd 1.6.0 from source with upstream's own
+Dockerfile. The product variant `patched` applies, in order and with a strict apply (no offset, no fuzz):
+
+1. `0001` GUACAMOLE-2221 loop exit (upstream bf1b62d3, hunk 2 only), `0002` upstream 22e01934, `0003` local
+   disconnect mapping: all three touch `src/protocols/rdp/rdp.c` only.
+2. `0004` upstream commit b8e4a4df (GUACAMOLE-1998, `git diff b8e4a4df^ b8e4a4df` verbatim): `src/libguac/rwlock.c` and
+   `src/libguac/guacamole/rwlock.h` only. It stops `guac_rwlock_init` from creating one thread-specific-data key per
+   lock, so the guacd parent no longer runs out of keys with the number of live connections. No other upstream change is
+   included (not ae18aaa5, which only touches Coverity annotations) and nothing is upgraded.
+
+Pins: each patch has its file SHA-256 and the rdp.c blob after it; the after-apply blobs of `rwlock.c` and `rwlock.h` are
+pinned in `SOURCE-PINS` and again as constants of the build script. The build refuses a missing or altered `0004`.
+
+Because `struct guac_client` and `struct guac_rdp_client` embed `guac_rwlock` by value, shrinking it moves later fields.
+Every user of the changed header is therefore recompiled: `libguac.so`, the `libguac-client-*.so` plugins,
+`/opt/guacamole/lib/freerdp2/libguacai-client.so` (it includes `rdp.h`) and `/opt/guacamole/sbin/guacd`, plus the installed
+`include/guacamole/rwlock.h` that 0004 itself changes. These recompiled files are expected; they are the consequence of
+0004, not a broader change. Never mix this image's `libguac.so` with plugins or binaries from another build (no SONAME
+bump); the stage-1 source build satisfies that.
+
+Variants: `patched` (0001-0004, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
+is the same-pipeline proof CONTROL for 0004 (only 0004 differs). It is selected explicitly
+(`scripts/build-guacd-source-base patched3`, or `scripts/isolated-host-build-runbook <run-dir> --proof-control`), is labelled
+`patched3` in its tag, record and archives, and is never the product.
+
+Equivalence (`scripts/guacd-base-equivalence`). Hash scope (an explicit, reviewed limit): every regular file under
+`/opt/guacamole` (entrypoint, scripts, headers, configs, libraries) plus every ELF file anywhere is content-hashed; all other
+files are compared by metadata only (name, type, mode, owner). A content-only change of a non-ELF file outside
+`/opt/guacamole` is therefore NOT detected; a metadata change there is. `collect` streams the rootfs tar to a temporary file,
+hides no docker, find or tar error, and fails if the image lacks a required ELF file (guacd, libguac, each plugin,
+`libguacai-client`, `libguac-common-svc-client`, busybox, the musl loader, libfreerdp2, libwinpr2), if a regular file under
+`/opt/guacamole` has no hash, or if a hashed file is not a regular file of the file list.
+
+With `--expect-0004-abi-diff` content may differ only at `libguac.so.*`, `libguac-client-*.so.*`,
+`freerdp2/libguacai-client.so*`, `/opt/guacamole/sbin/guacd`, the installed `rwlock.h`, and the static archives `libguac.a` and
+`libguac-client-*.a` (same compiled code as the allowed `.so` files). `libguac.so.*` must differ (identical means 0004 is not in
+the image). Everything else, including `libguac-common-svc-client`, `libguac-terminal` (and `libguac-terminal.a`), FreeRDP and
+every script, is strict. Allowing the `.a` files relies on a deterministic Alpine `ar`, which the real collect on an isolated Docker host confirms.
+
+Noise baseline: before any gated comparison the runbook rebuilds the CONTROL stage 1 once (the `guacamole-server` stage forced
+to rebuild through a nonce build argument; the docker driver ignores `--no-cache-filter`) and compares it with the first CONTROL under the same content rule with no allowed set
+(`--expect-content-identical`). Any difference there stops the run and is reported; nothing is excluded silently.
+
+PATCHED vs the published image: the published image is a different build of the dependencies (FreeRDP embeds
+`__DATE__`/`__TIME__`), so its content is never compared with ours directly. The rule (`--published-control`, which needs
+`--control-image-id` and a complete control collection of exactly this run's CONTROL image) is: every content difference outside
+the 0004 allowed set must be a file where PATCHED is byte-identical to this run's CONTROL, so `differences(PATCHED, published)`
+is a subset of `differences(CONTROL, published)` plus the allowed set. Same-run comparisons stay strict, which needs the
+dependency stages to come from the build cache for every variant after the first; the runbook records CACHED or BUILT per
+dependency stage in `records/cache-<variant>.txt` and stops on a miss. `--proof-control` also compares the 0001-0003 build with
+CONTROL on every hashed file (`--expect-rdp-client-only`: only `libguac-client-rdp.so.*` and its static archive `libguac-client-rdp.a` may differ).
+
+### Building in an isolated Docker host (classic image store, DinD)
+
+The build needs the classic (graphdriver) Docker image store, because only there the image ID equals the config digest
+of the saved archive, and the buildx builder `default` with the `docker` driver. It is run on an isolated Docker host, inside
+an isolated Docker-in-Docker container and never on a shared host Docker. Inside that container, on a clean checkout of this
+branch:
+
+    scripts/isolated-host-build-runbook /abs/run-dir/outside/the/repo --proof-control
+
+It never pushes and never publishes (publishing is a separate owner approval). It writes archives, SHA-256 values and
+image IDs under the run directory (`RESULT.txt`). Use `--dry-checks` first to run only the static checks.
 
 ## Support
 

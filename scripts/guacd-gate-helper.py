@@ -3,9 +3,10 @@
 
 Subcommands (each exits non-zero with one "<stage>: ..." line on failure):
   layer   <added-layer.tar> <base-parents.tsv> <allowlist>   stage 2
-  config  <config.json> <base-ref> <base-config.json>         stage 3
+  config  <config.json> <base-ref> <base-config.json> [<base-digest>]   stage 3
   unpack  <docker-save.tar> <outdir> [arch]                   helper for stage 1/2
   parent  <image-outdir> <base-outdir>                        stage 1
+  source-base <image-id> <SOURCE-PINS> <record-dir> <inspect.json>   source mode: the local base
 """
 import hashlib
 import json
@@ -270,7 +271,7 @@ OWN_LABELS = {
     "org.opencontainers.image.source", "org.opencontainers.image.revision",
     "org.opencontainers.image.created", "org.opencontainers.image.base.name",
     "org.opencontainers.image.base.digest", "guacd-tzdata.tzdata-version",
-    "guacd-tzdata.workflow-run-id",
+    "guacd-tzdata.workflow-run-id", "guacd-tzdata.mode", "guacd-tzdata.patch-set",
 }
 
 
@@ -285,7 +286,7 @@ def base_labels(path):
     return (load_config(path).get("Labels") or {}).keys()
 
 
-def cmd_config(cfgpath, base_ref, basecfgpath):
+def cmd_config(cfgpath, base_ref, basecfgpath, base_digest=None):
     cfg, base = load_config(cfgpath), load_config(basecfgpath)
     if cfg.get("User") != "guacd":
         fail("config check: Config.User is %s, expected guacd" % (cfg.get("User") or "empty"))
@@ -295,6 +296,10 @@ def cmd_config(cfgpath, base_ref, basecfgpath):
     got = (cfg.get("Labels") or {}).get("org.opencontainers.image.base.name")
     if got != base_ref:
         fail("config check: label org.opencontainers.image.base.name is %s, expected %s" % (got, base_ref))
+    if base_digest is not None:
+        gotd = (cfg.get("Labels") or {}).get("org.opencontainers.image.base.digest")
+        if gotd != base_digest:
+            fail("config check: label org.opencontainers.image.base.digest is %s, expected %s" % (gotd, base_digest))
     allowed = set(base_labels(basecfgpath)) | OWN_LABELS
     for k in sorted(cfg.get("Labels") or {}):
         if k not in allowed:
@@ -363,13 +368,129 @@ def cmd_parent(imgdir, basedir):
     print("ok: parent proof (base layers + exactly one)")
 
 
+def read_kv(path):
+    d = {}
+    with open(path) as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            d[k] = v
+    return d
+
+
+def pins_patches_label(pins, variant):
+    if variant == "control":
+        return "none"
+    out, i = [], 1
+    while "patch.%d.file" % i in pins and not (variant == "patched3" and i > 3):
+        out.append(pins.get("patch.%d.sha256" % i, ""))
+        i += 1
+    if not out:
+        fail("source base: SOURCE-PINS has no patch list for variant patched")
+    return " ".join(out)
+
+
+def cmd_source_base(image_id, pins_path, record_dir, inspect_path):
+    """Source mode: the base is a local stage-1 image, accepted only when it is exactly the one
+    recorded by scripts/build-guacd-source-base and its labels equal SOURCE-PINS. Prints the base
+    name label the final image must carry (base-name=<tag>)."""
+    if not re.match(r"^sha256:[0-9a-f]{64}$", image_id):
+        fail("source base: '%s' is not sha256:<64 hex>" % image_id)
+    pins = read_kv(pins_path)
+    pinsha = hashlib.sha256(open(pins_path, "rb").read()).hexdigest()
+    recs = []
+    if os.path.isdir(record_dir):
+        for name in sorted(os.listdir(record_dir)):
+            if re.match(r"^source-base-(patched|control|patched3)\.record$", name):
+                r = read_kv(os.path.join(record_dir, name))
+                if r.get("image_id") == image_id:
+                    recs.append(r)
+    if len(recs) != 1:
+        fail("source base: %d stage-1 record(s) for %s in %s, expected exactly one" % (len(recs), image_id, record_dir))
+    rec = recs[0]
+    variant = rec.get("variant")
+    if variant not in ("patched", "control", "patched3"):
+        fail("source base: the record has variant %r" % variant)
+    tag = "local-source-build:%s%s" % (pinsha, {"control": "-control", "patched3": "-patched3"}.get(variant, ""))
+    if rec.get("tag") != tag:
+        fail("source base: record tag %s is not %s (SOURCE-PINS changed since the stage-1 build?)" % (rec.get("tag"), tag))
+    want = {
+        "guacd-tzdata.source.commit": pins.get("guacamole-server.commit", ""),
+        "guacd-tzdata.source.patches": pins_patches_label(pins, variant),
+        "guacd-tzdata.source.pins": pinsha,
+    }
+    for k, key in (("source_commit", "guacd-tzdata.source.commit"), ("patches", "guacd-tzdata.source.patches"), ("pins", "guacd-tzdata.source.pins")):
+        if rec.get(k) != want[key]:
+            fail("source base: record %s is %s, SOURCE-PINS says %s" % (k, rec.get(k), want[key]))
+    j = json.load(open(inspect_path))
+    if isinstance(j, list):
+        j = j[0]
+    if j.get("Id") != image_id:
+        fail("source base: the local image is %s, expected the recorded %s" % (j.get("Id"), image_id))
+    labels = (j.get("Config") or {}).get("Labels") or {}
+    for k, v in want.items():
+        if labels.get(k) != v:
+            fail("source base: label %s is %r, SOURCE-PINS says %r" % (k, labels.get(k), v))
+    print("ok: source base (%s) base-name=%s" % (variant, tag))
+
+
+DEP_STAGES = ("freerdp", "libssh2", "libtelnet", "libvncclient", "libwebsockets")
+
+
+def cmd_cache_report(log_path, mode):
+    """The dependency-stage build-cache record of a stage-1 build log (docker buildx --progress=plain).
+    Prints one 'stage=<name> status=<CACHED|BUILT|MISSING>' line per dependency stage. mode 'record' only
+    prints; 'require-cached' exits 1 when any stage is not CACHED (a rebuilt FreeRDP embeds a new __DATE__/__TIME__,
+    so a same-run strict comparison against an earlier variant would be invalid)."""
+    if mode not in ("record", "require-cached"):
+        fail("cache-report: mode must be record or require-cached")
+    text = open(log_path, errors="replace").read()
+    ids = {}
+    for m in re.finditer(r"^#(\d+) \[(%s) \d+/\d+\] RUN" % "|".join(DEP_STAGES), text, re.M):
+        ids.setdefault(m.group(2), m.group(1))
+    bad = []
+    for st in DEP_STAGES:
+        sid = ids.get(st)
+        if sid is None:
+            status = "MISSING"
+        elif re.search(r"^#%s CACHED\b" % sid, text, re.M):
+            status = "CACHED"
+        elif re.search(r"^#%s DONE\b" % sid, text, re.M):
+            status = "BUILT"
+        else:
+            status = "MISSING"
+        print("stage=%s status=%s" % (st, status))
+        if status != "CACHED":
+            bad.append("%s %s" % (st, status))
+    if bad and mode == "require-cached":
+        fail("cache-report: dependency stage(s) not served from the build cache (%s); the same-run strict ELF comparison would be invalid" % ", ".join(bad))
+
+
+def cmd_stage_rebuilt(log_path, stage):
+    """Noise baseline proof: every RUN step of <stage> in a stage-1 build log (--progress=plain) must be DONE, none CACHED,
+    and there must be at least one. A noise rebuild whose guacamole-server stage came from the cache proves nothing."""
+    text = open(log_path, errors="replace").read()
+    ids = [m.group(1) for m in re.finditer(r"^#(\d+) \[%s \d+/\d+\] RUN" % re.escape(stage), text, re.M)]
+    if not ids:
+        fail("stage-rebuilt: no RUN step of stage %s in %s" % (stage, log_path))
+    for sid in ids:
+        if re.search(r"^#%s CACHED\b" % sid, text, re.M) or not re.search(r"^#%s DONE\b" % sid, text, re.M):
+            fail("stage-rebuilt: the RUN step #%s of stage %s was not rebuilt (CACHED or unfinished); the noise baseline is invalid" % (sid, stage))
+    print("ok: stage %s rebuilt (%d RUN step(s) DONE)" % (stage, len(ids)))
+
+
 def main():
     a = sys.argv[1:]
-    cmds = {"layer": (cmd_layer, 3), "config": (cmd_config, 3), "unpack": (cmd_unpack, None), "parent": (cmd_parent, 2)}
+    cmds = {"layer": (cmd_layer, 3), "config": (cmd_config, 3), "unpack": (cmd_unpack, None), "parent": (cmd_parent, 2),
+            "source-base": (cmd_source_base, 4), "cache-report": (cmd_cache_report, 2), "stage-rebuilt": (cmd_stage_rebuilt, 2)}
     if not a or a[0] not in cmds:
         print(__doc__)
         sys.exit(2)
     fn, n = cmds[a[0]]
+    if a and a[0] == "config" and len(a) == 5:
+        n = 4
     if n is not None and len(a) - 1 != n:
         print(__doc__)
         sys.exit(2)

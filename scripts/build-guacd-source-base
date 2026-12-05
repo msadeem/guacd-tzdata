@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+#
+# build-guacd-source-base -- stage 1: build the guacd base from source (patched or control).
+#
+#   scripts/build-guacd-source-base <patched|control|patched3> [--no-build]
+#
+# Builds apache/guacamole-server 1.6.0 with upstream's own Dockerfile and the pins of
+# SOURCE-PINS. Variant "patched" (the product) applies the four patches of SOURCE-PINS in
+# order (0001-0004); variant "control" applies none; variant "patched3" applies 0001-0003
+# only and is the same-pipeline PROOF CONTROL for patch 0004 (selected explicitly, never the
+# product, labelled "patched3" in the tag, the record and the runbook). --no-build stops
+# after every source check (no Docker).
+#
+# Environment (all optional):
+#   GUACAMOLE_SERVER_SRC   an existing clone of apache/guacamole-server (default: a fresh
+#                          clone of the public repository into the run directory)
+#   GUACD_SOURCE_RECORD_DIR  where the stage-1 record is written (default: <repo>/out)
+#   BUILD_JOBS             passed to upstream's BUILD_JOBS build argument (recorded)
+#
+# The expected hashes below are constants of THIS script. SOURCE-PINS must agree with
+# them, so SOURCE-PINS alone is never the anchor. They are bare 64-hex values on purpose
+# (scripts/check-workflows scans for "sha256:<64 hex>" image digests only).
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PINS="$ROOT/SOURCE-PINS"
+# shellcheck source=scripts/guacd-source-lib.sh
+source "$ROOT/scripts/guacd-source-lib.sh"
+
+EXP_COMMIT=1f664e08feae6e7d15d8146b78acab2e6fb470ae
+EXP_TREE=2d7ad5663f6cd1980c41e6bb6d35bf062bc94456
+EXP_RDP_BLOB=aad1763b855b18c099a5aefe08d165e998f38bee
+EXP_DOCKERFILE_BLOB=8ec9f4b69bf8da23003efd2d3427080ac15f5302
+EXP_RDP_SHA256=392423580bd8594a96b03f09f2e556828a2b7c8ef31bafae1849ffa2eb3272d0
+EXP_DOCKERFILE_SHA256=85789ea976d9b7a8f040e305faf3c76bfaddda3bbb32e4086a3627cfcc20a105
+EXP_PATCHED_RDP_SHA256=49aedc4bb7952496db7bbb2a2561f01fc6b8ace770e86a4de1508245c054bf7b
+EXP_ALPINE_FIRST_LAYER=f44f286046d9443b2aeb895c0e1f4e688698247427bca4d15112c8e3432a803e
+EXP_PATCH_FILES=(patches/0001-GUACAMOLE-2221-loop-exit-only.diff patches/0002-GUACAMOLE-2255.diff patches/0003-LOCAL-keep-disconnect-mapping.diff patches/0004-GUACAMOLE-1998.diff)
+EXP_PATCH_SHA256=(bbcd039e589da81b4a49e16ddd9977c4e7781a07a2288e214e6f1639bd7cd3fb ad6a64495d54d808dd63e1f360c750e469d29e60a317da80a90822f3d26bee59 5e7dc3c9f7a6807f058ba08ccbfda600a6b3f7ee143cfb5b5d48f3374fbb055d 321e50bbf31af8d383dce0b1301f28dcf9fdf080515088c2d39abd5e2c13285b)
+EXP_PATCH_AFTER=(75b4593f9e0154d46f3e28fe700c34e9abf37c75 f0741580c604a923c5d3131d8e82068a2bc6fa7b 337237f8d6be0ea13cc826fedc4656a4f468c6d1 337237f8d6be0ea13cc826fedc4656a4f468c6d1)
+# 0004 (upstream b8e4a4df) touches src/libguac/rwlock.c and src/libguac/guacamole/rwlock.h only. The pristine blobs
+# are those of the 1.6.0 tag; the patched blobs are the blobs after 0001-0004.
+EXP_RWLOCK_C_PRISTINE=1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b
+EXP_RWLOCK_H_PRISTINE=88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0
+EXP_RWLOCK_C_PATCHED=925a2c14837954a54f33a87189b2913723a8177b
+EXP_RWLOCK_H_PATCHED=90a4546d231d66a1a19ed32c54a1f5229599630d
+EXP_PATCHED_FINAL_BLOB=337237f8d6be0ea13cc826fedc4656a4f468c6d1
+EXP_CONTROL_FINAL_BLOB=aad1763b855b18c099a5aefe08d165e998f38bee
+# the pinned apk package lists (pins/apk-runtime.txt: `apk info -v` of the stage-1 image; pins/apk-builder.txt: of
+# the builder stage), SHA-256 of the files; SOURCE-PINS holds the same values
+EXP_APK_RUNTIME_SHA256=59c3fe631d6b0934e1539ace3f0b2b863579b5c40a6c3ff3e10e86cba3545aee
+EXP_APK_BUILDER_SHA256=65fe575bdb155ca8eba273638c952faf6a004a8c506b3a8db6c0edad9fbb8658
+EXP_WITH_FREERDP=7f6cc93c21d7f0faad6daacca06f494f29ce882c
+EXP_WITH_LIBSSH2=a312b43325e3383c865a87bb1d26cb52e3292641
+EXP_WITH_LIBTELNET=c979e8a9d23cfec82dec81be82c3c8f9139fa04a
+EXP_WITH_LIBVNCCLIENT=9b54b1ec32731bd23158ca014dc18014db4194c3
+EXP_WITH_LIBWEBSOCKETS=ab9df9cfc39de7a49967f18387b6b76310947442
+EXP_ALPINE_INDEX=de0eb0b3f2a47ba1eb89389859a9bd88b28e82f5826b6969ad604979713c2d4f
+
+fail() { echo "FAIL: $1" >&2; return 1; }
+
+# inject_noise_nonce <Dockerfile>: noise variant ONLY. Declares ARG GUACD_NOISE_NONCE and consumes it in a no-op RUN
+# directly before the guacamole-server build step, so a new nonce value misses the cache from that step on (the
+# guacamole-server and runtime stages rebuild) while the dependency stages stay cached. The anchor must occur exactly
+# once; every other context (CONTROL, PATCHED, PATCHED3) is left byte-identical.
+NOISE_ANCHOR='RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "GUACAMOLE_SERVER" "${BUILD_DIR}"'
+inject_noise_nonce() {
+  [[ "$(grep -c -F -x "$NOISE_ANCHOR" "$1")" == 1 ]] || { fail "the Dockerfile must hold the guacamole-server build step exactly once; cannot inject the noise nonce"; return 1; }
+  python3 -I - "$1" "$NOISE_ANCHOR" <<'PY' || return 1
+import sys
+f, anchor = sys.argv[1:]
+lines = open(f).read().split("\n")
+out = []
+for l in lines:
+    if l == anchor:
+        out += ["ARG GUACD_NOISE_NONCE", 'RUN echo "noise baseline nonce: ${GUACD_NOISE_NONCE}" > /dev/null']
+    out.append(l)
+open(f, "w").write("\n".join(out))
+PY
+}
+
+# apply_chain <tree> <patch-root> <variant> <n> then n triples <file> <sha256> <after-blob>
+# Strict apply on a pristine 1.6.0 tree: the file's SHA-256, then `git apply --check -v`
+# (no "offset", no "fuzz"), then the apply, then the blob of rdp.c must equal "after".
+# Finally the blobs of rdp.c, rwlock.c and rwlock.h must equal the variant's expected final blobs
+# (variants control and patched3 keep the pristine rwlock blobs; variant patched needs 0004's).
+apply_chain() {
+  local tree="$1" proot="$2" variant="$3" n="$4" i f s a out blob want
+  shift 4
+  local rdp="$tree/src/protocols/rdp/rdp.c" rwc="$tree/src/libguac/rwlock.c" rwh="$tree/src/libguac/guacamole/rwlock.h"
+  [[ "$(git hash-object "$rwc")" == "$EXP_RWLOCK_C_PRISTINE" ]] || { fail "the pristine rwlock.c blob is $(git hash-object "$rwc"), expected $EXP_RWLOCK_C_PRISTINE"; return 1; }
+  [[ "$(git hash-object "$rwh")" == "$EXP_RWLOCK_H_PRISTINE" ]] || { fail "the pristine rwlock.h blob is $(git hash-object "$rwh"), expected $EXP_RWLOCK_H_PRISTINE"; return 1; }
+  blob="$(git hash-object "$rdp")"
+  [[ "$blob" == "$EXP_RDP_BLOB" ]] || { fail "the pristine rdp.c blob is $blob, expected $EXP_RDP_BLOB"; return 1; }
+  [[ "$(sha256_file "$rdp")" == "$EXP_RDP_SHA256" ]] || { fail "the pristine rdp.c SHA-256 is not $EXP_RDP_SHA256"; return 1; }
+  for ((i = 1; i <= n; i++)); do
+    f="$1"; s="$2"; a="$3"; shift 3
+    [[ -f "$proot/$f" ]] || { fail "patch file $f is missing"; return 1; }
+    [[ "$(sha256_file "$proot/$f")" == "$s" ]] || { fail "patch file $f has a SHA-256 other than the pinned $s"; return 1; }
+    out="$(cd "$tree" && git apply --check -v "$proot/$f" 2>&1)" || { fail "patch $f does not apply: $out"; return 1; }
+    if grep -q -i -E 'offset|fuzz' <<<"$out"; then
+      fail "patch $f applies with an offset or fuzz (strict apply refuses): $(grep -i -E 'offset|fuzz' <<<"$out" | head -n1)"; return 1
+    fi
+    (cd "$tree" && git apply "$proot/$f") || { fail "patch $f failed to apply"; return 1; }
+    blob="$(git hash-object "$rdp")"
+    [[ "$blob" == "$a" ]] || { fail "after patch $f the rdp.c blob is $blob, expected $a"; return 1; }
+  done
+  want="$EXP_CONTROL_FINAL_BLOB"
+  [[ "$variant" == patched || "$variant" == patched3 ]] && want="$EXP_PATCHED_FINAL_BLOB"
+  blob="$(git hash-object "$rdp")"
+  [[ "$blob" == "$want" ]] || { fail "the final rdp.c blob is $blob, variant $variant expects $want"; return 1; }
+  want="$EXP_RDP_SHA256"
+  [[ "$variant" == patched || "$variant" == patched3 ]] && want="$EXP_PATCHED_RDP_SHA256"
+  [[ "$(sha256_file "$rdp")" == "$want" ]] || { fail "the final rdp.c SHA-256 is not the $want of variant $variant"; return 1; }
+  local wantc="$EXP_RWLOCK_C_PRISTINE" wanth="$EXP_RWLOCK_H_PRISTINE"
+  [[ "$variant" == patched ]] && { wantc="$EXP_RWLOCK_C_PATCHED"; wanth="$EXP_RWLOCK_H_PATCHED"; }
+  blob="$(git hash-object "$rwc")"
+  [[ "$blob" == "$wantc" ]] || { fail "the final rwlock.c blob is $blob, variant $variant expects $wantc"; return 1; }
+  blob="$(git hash-object "$rwh")"
+  [[ "$blob" == "$wanth" ]] || { fail "the final rwlock.h blob is $blob, variant $variant expects $wanth"; return 1; }
+}
+
+# check_pins_against_constants <pins-file> <variant>: SOURCE-PINS must agree with the constants,
+# and the pin list must be exactly the expected one (4 patches whatever the variant; the variant picks
+# how many are applied: control none, patched3 the first three, patched all four).
+check_pins_against_constants() {
+  local pins="$1" variant="$2" v i count
+  for kv in "guacamole-server.commit=$EXP_COMMIT" "guacamole-server.tree=$EXP_TREE" \
+            "guacamole-server.rdp-c-blob=$EXP_RDP_BLOB" "guacamole-server.dockerfile-blob=$EXP_DOCKERFILE_BLOB" \
+            "patched.rdp-c-blob=$EXP_PATCHED_FINAL_BLOB" "control.rdp-c-blob=$EXP_CONTROL_FINAL_BLOB" \
+            "guacamole-server.rdp-c-sha256=$EXP_RDP_SHA256" "guacamole-server.dockerfile-sha256=$EXP_DOCKERFILE_SHA256" \
+            "patched.rdp-c-sha256=$EXP_PATCHED_RDP_SHA256" \
+            "guacamole-server.rwlock-c-blob=$EXP_RWLOCK_C_PRISTINE" "guacamole-server.rwlock-h-blob=$EXP_RWLOCK_H_PRISTINE" \
+            "patched.rwlock-c-blob=$EXP_RWLOCK_C_PATCHED" "patched.rwlock-h-blob=$EXP_RWLOCK_H_PATCHED" "alpine.first-layer-diff-id=sha256:$EXP_ALPINE_FIRST_LAYER" \
+            "alpine.index-digest=sha256:$EXP_ALPINE_INDEX" "with.freerdp.commit=$EXP_WITH_FREERDP" "with.libssh2.commit=$EXP_WITH_LIBSSH2" \
+            "with.libtelnet.commit=$EXP_WITH_LIBTELNET" "with.libvncclient.commit=$EXP_WITH_LIBVNCCLIENT" \
+            "with.libwebsockets.commit=$EXP_WITH_LIBWEBSOCKETS" \
+            "apk.runtime.file=pins/apk-runtime.txt" "apk.runtime.sha256=$EXP_APK_RUNTIME_SHA256" \
+            "apk.builder.file=pins/apk-builder.txt" "apk.builder.sha256=$EXP_APK_BUILDER_SHA256"; do
+    v="$(pins_get "$pins" "${kv%%=*}")" || return 1
+    [[ "$v" == "${kv#*=}" ]] || { fail "SOURCE-PINS ${kv%%=*} is $v, the script constant is ${kv#*=}"; return 1; }
+  done
+  count="$(pins_patch_count "$pins")" || return 1
+  [[ "$count" == "${#EXP_PATCH_FILES[@]}" ]] || { fail "SOURCE-PINS lists $count patches, the script expects ${#EXP_PATCH_FILES[@]}"; return 1; }
+  for ((i = 1; i <= count; i++)); do
+    for kv in "file=${EXP_PATCH_FILES[i-1]}" "sha256=${EXP_PATCH_SHA256[i-1]}" "after-blob=${EXP_PATCH_AFTER[i-1]}"; do
+      v="$(pins_get "$pins" "patch.$i.${kv%%=*}")" || return 1
+      [[ "$v" == "${kv#*=}" ]] || { fail "SOURCE-PINS patch.$i.${kv%%=*} is $v, the script constant is ${kv#*=}"; return 1; }
+    done
+  done
+  [[ "$variant" == control || "$variant" == patched || "$variant" == patched3 ]] || { fail "variant must be patched, patched3 or control, got '$variant'"; return 1; }
+}
+
+# patch_args <pins-file> <variant>: the apply_chain triples for the variant, from SOURCE-PINS
+# (patched: all, patched3: the first three, control: none).
+patch_args() {
+  local pins="$1" variant="$2" count i
+  [[ "$variant" == patched || "$variant" == patched3 ]] || return 0
+  count="$(pins_patch_count "$pins")" || return 1
+  [[ "$variant" == patched3 ]] && count=3
+  for ((i = 1; i <= count; i++)); do
+    printf '%s\n%s\n%s\n' "$(pins_get "$pins" "patch.$i.file")" "$(pins_get "$pins" "patch.$i.sha256")" "$(pins_get "$pins" "patch.$i.after-blob")"
+  done
+}
+
+main() {
+  local variant="${1:-}" nobuild=0
+  case "$variant" in patched | control | patched3) ;; *) echo "usage: $0 <patched|control|patched3> [--no-build]" >&2; return 2 ;; esac
+  shift
+  case "${1:-}" in "") ;; --no-build) nobuild=1 ;; *) echo "usage: $0 <patched|control|patched3> [--no-build]" >&2; return 2 ;; esac
+
+  harden_git
+  umask 022
+  check_pins_against_constants "$PINS" "$variant" || return 1
+  if [[ -n "${GUACD_NOISE_REBUILD:-}" && "$variant" != control ]]; then fail "GUACD_NOISE_REBUILD is only for variant control"; return 1; fi
+
+  local work src tree n args=() line ctxmodes
+  work="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+  src="${GUACAMOLE_SERVER_SRC:-}"
+  if [[ -z "$src" ]]; then
+    echo "=== cloning apache/guacamole-server (public)"
+    git clone -q --filter=blob:none https://github.com/apache/guacamole-server.git "$work/src" || { fail "cannot clone upstream"; return 1; }
+    src="$work/src"
+  fi
+  [[ "$(git -C "$src" rev-parse --verify "$EXP_COMMIT^{commit}" 2>/dev/null)" == "$EXP_COMMIT" ]] || { fail "the clone has no commit $EXP_COMMIT"; return 1; }
+  [[ "$(git -C "$src" rev-parse "$EXP_COMMIT^{tree}")" == "$EXP_TREE" ]] || { fail "the tree of $EXP_COMMIT is not $EXP_TREE"; return 1; }
+  tree="$work/tree"; mkdir -p "$tree"
+  # Root cause of the 775 entrypoint: git archive writes 775/664 under its default tar.umask=0002, and
+  # tar run as root keeps the archive modes (a non-root tar would mask them with the umask). Ask for
+  # git's own 755/644 and then
+  # normalise and check every mode against `git ls-tree` (the checked-in modes are the only truth)
+  git -C "$src" -c tar.umask=0022 archive "$EXP_COMMIT" | tar -x -C "$tree"
+  context_modes "$src" "$EXP_COMMIT" "$tree" fix >/dev/null || return 1
+  [[ "$(git hash-object "$tree/Dockerfile")" == "$EXP_DOCKERFILE_BLOB" ]] || { fail "upstream Dockerfile blob is not $EXP_DOCKERFILE_BLOB"; return 1; }
+  [[ "$(sha256_file "$tree/Dockerfile")" == "$EXP_DOCKERFILE_SHA256" ]] || { fail "upstream Dockerfile SHA-256 is not $EXP_DOCKERFILE_SHA256"; return 1; }
+
+  while IFS= read -r line; do [[ -n "$line" ]] && args+=("$line"); done < <(patch_args "$PINS" "$variant")
+  n=$(( ${#args[@]} / 3 ))
+  apply_chain "$tree" "$ROOT" "$variant" "$n" "${args[@]+"${args[@]}"}" || return 1
+  ctxmodes="$(context_modes "$src" "$EXP_COMMIT" "$tree" check)" || { echo "$ctxmodes" >&2; return 1; }
+  echo "$ctxmodes"
+  if [[ -n "${GUACD_NOISE_REBUILD:-}" ]]; then
+    inject_noise_nonce "$tree/Dockerfile" || return 1
+    echo "noise-context: injected GUACD_NOISE_NONCE before the guacamole-server build step (Dockerfile blob $(git hash-object "$tree/Dockerfile"))"
+  fi
+  echo "ok: source checks ($variant: $n patch(es), final rdp.c blob $(git hash-object "$tree/src/protocols/rdp/rdp.c"), rwlock.c $(git hash-object "$tree/src/libguac/rwlock.c"), rwlock.h $(git hash-object "$tree/src/libguac/guacamole/rwlock.h"))"
+  [[ $nobuild -eq 1 ]] && return 0
+
+  # ---- build (Docker, linux/amd64; the runbook runs this on an isolated host) ----
+  local platform pinsha tag labels_patches rec_dir rec out_dir variant_dir="$variant"
+  platform="$(pins_get "$PINS" platform)"
+  pinsha="$(sha256_file "$PINS")"
+  tag="$(source_tag "$PINS" "$variant")"
+  labels_patches="$(pins_patches_label "$PINS" "$variant")"
+  rec_dir="${GUACD_SOURCE_RECORD_DIR:-$ROOT/out}"; mkdir -p "$rec_dir"
+  rec="$rec_dir/source-base-$variant.record"
+  # noise baseline (runbook): GUACD_NOISE_REBUILD=1 rebuilds the CONTROL once with the guacamole-server stage (and so
+  # the runtime stage) forced to rebuild through a nonce build argument (see inject_noise_nonce; --no-cache-filter is
+  # ignored by the docker driver), under its own tag and record, so the equivalence rule can be applied to two
+  # builds of the same inputs. It never changes the CONTROL tag or record that the stage 2 build reads.
+  local noise=()
+  if [[ -n "${GUACD_NOISE_REBUILD:-}" ]]; then
+    tag="$tag-noise"; rec="$rec_dir/source-base-control-noise.record"; variant_dir=control-noise
+    noise=(--build-arg "GUACD_NOISE_NONCE=$(date -u +%s)-$$-$RANDOM")
+  fi
+  # after the noise block, so a noise run only ever removes its own record (never source-base-control.record)
+  rm -f "$rec"   # a failed build must never leave a record that a later step could accept
+
+  # the label values must be hygiene-clean before they go into an image
+  printf '%s\n%s\n%s\n' "$EXP_COMMIT" "$labels_patches" "$pinsha" | "$ROOT/scripts/check-public-hygiene" --stdin >/dev/null \
+    || { fail "check-public-hygiene refused the label values"; return 1; }
+
+  local binspect
+  check_classic_store || return 1
+  binspect="$(docker buildx inspect --builder default 2>&1)" || { fail "docker buildx inspect --builder default failed: $binspect"; return 1; }
+  check_buildx_driver_text "$binspect" || return 1
+
+  local alpine
+  alpine="3.18@$(pins_get "$PINS" alpine.index-digest)" || return 1
+  local bargs=(--build-arg "ALPINE_BASE_IMAGE=$alpine"
+    --build-arg "WITH_FREERDP=$(pins_get "$PINS" with.freerdp.commit)"
+    --build-arg "WITH_LIBSSH2=$(pins_get "$PINS" with.libssh2.commit)"
+    --build-arg "WITH_LIBTELNET=$(pins_get "$PINS" with.libtelnet.commit)"
+    --build-arg "WITH_LIBVNCCLIENT=$(pins_get "$PINS" with.libvncclient.commit)"
+    --build-arg "WITH_LIBWEBSOCKETS=$(pins_get "$PINS" with.libwebsockets.commit)")
+  [[ -n "${BUILD_JOBS:-}" ]] && bargs+=(--build-arg "BUILD_JOBS=$BUILD_JOBS")
+
+  echo "=== stage 1 ($variant): $tag"
+  docker buildx build --builder default --platform "$platform" --provenance=false --sbom=false --load --progress=plain \
+    "${noise[@]+"${noise[@]}"}" "${bargs[@]}" \
+    --label "guacd-tzdata.source.commit=$EXP_COMMIT" \
+    --label "guacd-tzdata.source.patches=$labels_patches" \
+    --label "guacd-tzdata.source.pins=$pinsha" \
+    -t "$tag" "$tree" || { fail "the stage-1 build failed"; return 1; }
+
+  local id
+  id="$(docker image inspect --format '{{.Id}}' "$tag")"
+  [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "unexpected image ID '$id'"; return 1; }
+  check_first_layer_id "$(docker image inspect -f '{{index .RootFS.Layers 0}}' "$tag")" "$(pins_get "$PINS" alpine.first-layer-diff-id)" || return 1
+
+  # pinned package sets (SOURCE-PINS apk.*): the stage-1 runtime list now, the builder list after it is recorded
+  docker run --rm --platform "$platform" --entrypoint sh "$tag" -c 'apk info -v' 2>/dev/null | LC_ALL=C sort > "$rec_dir/runtime-apk-info-$variant.txt" \
+    || { fail "cannot list the packages of $tag"; return 1; }
+  check_apk_list runtime "$rec_dir/runtime-apk-info-$variant.txt" "$ROOT/$(pins_get "$PINS" apk.runtime.file)" "$(pins_get "$PINS" apk.runtime.sha256)" || return 1
+
+  # builder stage record: apk info -v and the SHA-256 of the 3.18 index files used
+  out_dir="$rec_dir/$variant_dir"; mkdir -p "$out_dir"
+  docker buildx build --builder default --platform "$platform" --provenance=false --sbom=false --load --target builder \
+    "${bargs[@]}" -t "local-source-builder:$pinsha" "$tree" >/dev/null || { fail "cannot build the builder stage for the record"; return 1; }
+  docker run --rm --platform "$platform" --entrypoint sh "local-source-builder:$pinsha" -c 'apk info -v | sort' > "$out_dir/builder-apk-info.txt"
+  docker run --rm --platform "$platform" --entrypoint sh "local-source-builder:$pinsha" -c \
+    'for r in $(cat /etc/apk/repositories); do printf "%s " "$r"; wget -q -O - "$r/x86_64/APKINDEX.tar.gz" | sha256sum | cut -d" " -f1; done' > "$out_dir/apkindex-sha256.txt"
+  docker buildx version > "$out_dir/buildx-version.txt" 2>&1 || true
+  check_apk_list builder "$out_dir/builder-apk-info.txt" "$ROOT/$(pins_get "$PINS" apk.builder.file)" "$(pins_get "$PINS" apk.builder.sha256)" || return 1
+  printf '%s\n' "$binspect" > "$out_dir/buildx-inspect.txt"
+  docker image inspect "$tag" > "$out_dir/stage1-inspect.json"
+
+  {
+    echo "variant=$variant"
+    echo "tag=$tag"
+    echo "image_id=$id"
+    echo "source_commit=$EXP_COMMIT"
+    echo "patches=$labels_patches"
+    echo "pins=$pinsha"
+    echo "final_rdp_c_blob=$(git hash-object "$tree/src/protocols/rdp/rdp.c")"
+    echo "build_dockerfile_blob=$(git hash-object "$tree/Dockerfile")"
+    echo "final_rwlock_c_blob=$(git hash-object "$tree/src/libguac/rwlock.c")"
+    echo "final_rwlock_h_blob=$(git hash-object "$tree/src/libguac/guacamole/rwlock.h")"
+    echo "alpine=$alpine"
+    echo "build_jobs=${BUILD_JOBS:-auto}"
+    echo "platform=$platform"
+    echo "context_modes_sha256=${ctxmodes##*sha256=}"
+    echo "apkindex_note=apkindex-sha256.txt and builder-apk-info.txt are read from a second build of the builder stage right after stage 1; the Alpine 3.18 index is NOT frozen (it still changes), so the package lists are pinned (pins/apk-*.txt, checked above) and the index hash is only recorded"
+  } > "$rec"
+  echo "built $tag ($id); record $rec"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+  main "$@"
+fi

@@ -1,0 +1,13 @@
+diff --git a/src/protocols/rdp/rdp.c b/src/protocols/rdp/rdp.c
+index 75b4593f9e0154d46f3e28fe700c34e9abf37c75..f0741580c604a923c5d3131d8e82068a2bc6fa7b 100644
+--- a/src/protocols/rdp/rdp.c
++++ b/src/protocols/rdp/rdp.c
+@@ -618,7 +618,7 @@ static int guac_rdp_handle_connection(guac_client* client) {
+         if (wait_result < 0)
+             break;
+ 
+-        int connection_closing;
++        int connection_closing = 0;
+         do {
+ 
+             /* Handle any queued FreeRDP events (this may result in RDP messages
