@@ -10,6 +10,14 @@
 #   RUN_ID     value of the workflow-run-id label (default: "local")
 #   PLATFORM   target platform (default: linux/amd64; the only supported one)
 #
+# Source mode (only when GUACD_SOURCE_BASE_ID=sha256:<64 hex> is set): the base is the local
+# stage-1 image built by scripts/build-guacd-source-base, accepted only when it is exactly
+# the recorded image (record in GUACD_SOURCE_RECORD_DIR, default <repo>/out), its three
+# guacd-tzdata.source.* labels equal SOURCE-PINS, and the buildx driver is "docker". Nothing
+# is pulled and the tzdata version comes from SOURCE-PINS (no probe). Unset: the upstream+tzdata mode.
+# The image carries the labels guacd-tzdata.mode (upstream-tzdata, or <variant>-source such as
+# patched-source) and guacd-tzdata.patch-set (none, or the applied patch numbers, e.g. 0001+0002+0003+0004).
+#
 # The base reference is read from the BASE file, never from an image label and
 # never from a literal in this script. The image is built twice: a probe build
 # learns which tzdata version apk installs, then the final image is built with
@@ -22,15 +30,62 @@ TAG="${1:?usage: $0 <tag>}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLATFORM="${PLATFORM:-linux/amd64}"
 
+# shellcheck source=scripts/guacd-source-lib.sh
+source "$ROOT/scripts/guacd-source-lib.sh"
+
+REVISION="${REVISION:-$(git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo unknown)}"
+CREATED="${CREATED:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+RUN_ID="${RUN_ID:-local}"
+
+if [[ -n "${GUACD_SOURCE_BASE_ID:-}" ]]; then
+  SID="$GUACD_SOURCE_BASE_ID"
+  PINS="$ROOT/SOURCE-PINS"
+  RECDIR="${GUACD_SOURCE_RECORD_DIR:-$ROOT/out}"
+  if [[ ! "$SID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "FAIL: GUACD_SOURCE_BASE_ID is not sha256:<64 hex>" >&2
+    exit 2
+  fi
+  BINSPECT="$(docker buildx inspect --builder default 2>&1)" || { echo "FAIL: docker buildx inspect --builder default failed" >&2; exit 1; }
+  check_buildx_driver_text "$BINSPECT" || exit 1
+  SWORK="$(mktemp -d)"
+  trap 'rm -rf "$SWORK"' EXIT
+  docker image inspect "$SID" > "$SWORK/inspect.json" 2>/dev/null || { echo "FAIL: the stage-1 image $SID is not present locally (source mode never pulls)" >&2; exit 1; }
+  SOUT="$(python3 -I "$ROOT/scripts/guacd-gate-helper.py" source-base "$SID" "$PINS" "$RECDIR" "$SWORK/inspect.json" 2>&1)" \
+    || { echo "FAIL: $SOUT" >&2; exit 1; }
+  echo "$SOUT"
+  BASE="${SOUT##*base-name=}"
+  SVARIANT="$(sed -n 's/^ok: source base (\([a-z0-9]*\)).*/\1/p' <<<"$SOUT" | head -n1)"
+  [[ "$SVARIANT" =~ ^(patched|patched3|control)$ ]] || { echo "FAIL: cannot read the variant from '$SOUT'" >&2; exit 1; }
+  MODE="${SVARIANT}-source"
+  PATCH_SET="$(pins_patch_set "$PINS" "$SVARIANT")" || exit 1
+  TZDATA_VERSION="$(pins_get "$PINS" tzdata.version)" || exit 1
+  if [[ ! "$TZDATA_VERSION" =~ ^[0-9A-Za-z._-]+$ ]]; then
+    echo "FAIL: SOURCE-PINS tzdata.version '$TZDATA_VERSION' is malformed" >&2
+    exit 1
+  fi
+  # the tag is only a name: re-check that it still points at the recorded ID right before the build
+  NOW="$(docker image inspect --format '{{.Id}}' "$BASE" 2>/dev/null)" || NOW=""
+  if [[ "$NOW" != "$SID" ]]; then
+    echo "FAIL: the tag $BASE now points at '${NOW:-nothing}', not at the recorded $SID" >&2
+    exit 1
+  fi
+  echo "=== final build (source mode, no pull): $TAG on $BASE ($SID)"
+  docker buildx build --builder default --platform "$PLATFORM" --provenance=false --sbom=false --load \
+    --build-arg "BASE=$BASE" --build-arg "BASE_DIGEST=$SID" \
+    --build-arg "TZDATA_VERSION=$TZDATA_VERSION" --build-arg "REVISION=$REVISION" \
+    --build-arg "CREATED=$CREATED" --build-arg "RUN_ID=$RUN_ID" \
+    --build-arg "MODE=$MODE" --build-arg "PATCH_SET=$PATCH_SET" \
+    -t "$TAG" "$ROOT"
+  echo "built $TAG (mode $MODE, patch set $PATCH_SET, tzdata $TZDATA_VERSION, source base $SID)"
+  exit 0
+fi
+
 BASE="$(tr -d '[:space:]' < "$ROOT/BASE")"
 if [[ ! "$BASE" =~ ^guacamole/guacd@sha256:[0-9a-f]{64}$ ]]; then
   echo "FAIL: BASE is not a guacamole/guacd@sha256:<64 hex> reference" >&2
   exit 2
 fi
 BASE_DIGEST="${BASE#*@}"
-REVISION="${REVISION:-$(git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo unknown)}"
-CREATED="${CREATED:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-RUN_ID="${RUN_ID:-local}"
 
 echo "=== pulling the base for $PLATFORM: $BASE"
 docker pull --platform "$PLATFORM" "$BASE" >/dev/null
@@ -55,5 +110,6 @@ docker buildx build --platform "$PLATFORM" --provenance=false --sbom=false --loa
   --build-arg "BASE=$BASE" --build-arg "BASE_DIGEST=$BASE_DIGEST" \
   --build-arg "TZDATA_VERSION=$TZDATA_VERSION" --build-arg "REVISION=$REVISION" \
   --build-arg "CREATED=$CREATED" --build-arg "RUN_ID=$RUN_ID" \
+  --build-arg "MODE=upstream-tzdata" --build-arg "PATCH_SET=none" \
   -t "$TAG" "$ROOT"
 echo "built $TAG (tzdata $TZDATA_VERSION)"

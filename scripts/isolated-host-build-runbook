@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+#
+# isolated-host-build-runbook -- build PATCHED and CONTROL guacd images and export archives.
+#
+#   scripts/isolated-host-build-runbook <run-dir> [--dry-checks] [--proof-control]
+#
+# Run on an ISOLATED Linux x86_64 host with Docker (buildx builder "default" with the
+# "docker" driver) and network access to github.com and the registries. It builds, in this
+# order and refusing at the first mismatch of any pin, patch, label, gate or equivalence:
+#
+#   1. static checks (check-workflows, check-public-hygiene, the Docker-free tests)
+#   2. for control and patched: stage 1 (scripts/build-guacd-source-base), stage 2
+#      (scripts/build-guacd-image in source mode), the image gate (source mode)
+#   3. equivalence (scripts/guacd-base-equivalence): CONTROL base vs the pinned upstream
+#      image, PATCHED base vs CONTROL base, PATCHED final vs CONTROL final, and (mandatory)
+#      (the one accepted ca-certificates version change, SOURCE-PINS allow.diff.apk, applies
+#      only to the comparisons against upstream and the published image; PATCHED vs CONTROL is strict)
+#      CONTROL final vs the published final image pinned as published.final-ref in SOURCE-PINS
+#      (no difference) and PATCHED final vs it; the tzdata version of SOURCE-PINS is verified against it.
+#      PATCHED is 0001-0004. Patch 0004 (upstream b8e4a4df) shrinks guac_rwlock, which struct guac_client and
+#      struct guac_rdp_client embed by value, so every user of that header is recompiled. EVERY regular file
+#      of every image is content-hashed (ELF and non-ELF) and the same-run PATCHED comparisons use
+#      --expect-0004-abi-diff: content may differ ONLY at libguac.so.*, libguac-client-*.so.* (the plugins, the
+#      rdp client included), freerdp2/libguacai-client.so*, /opt/guacamole/sbin/guacd and the installed
+#      include/guacamole/rwlock.h; libguac.so.* MUST differ; every other file (libguac-terminal,
+#      libguac-common-svc-client, FreeRDP, musl, busybox, scripts) stays strict.
+#      PATCHED vs the published image (spell-out): published is another build of the dependencies (FreeRDP
+#      embeds __DATE__/__TIME__), so its content is never compared with ours directly. Rule: ca-certificates
+#      allowance + every metric class equal + every content difference PATCHED-vs-published outside the allowed
+#      set must be a file where PATCHED is byte-identical to this run's CONTROL (--published-control
+#      eq-control-final.json), i.e. differences(PATCHED, published) subset of differences(CONTROL, published) plus
+#      the allowed set; libguac.so must differ between CONTROL and PATCHED. Same-run comparisons stay strict, which
+#      needs the dependency stages to come from the build cache for every variant after the first: the run
+#      records per-stage CACHED/BUILT in records/cache-<variant>.txt and stops on a miss (fail closed).
+#      The control collection must be complete and of exactly this run's CONTROL final image (--control-image-id).
+#      Hash scope (an explicit, reviewed limit): every regular file under /opt/guacamole plus every ELF file anywhere;
+#      all other files are compared by metadata only (name, type, mode, owner).
+#      NOISE BASELINE (2b, always): CONTROL stage 1 is rebuilt once with the guacamole-server stage forced to rebuild
+#      and compared with the first CONTROL under the same content rule with NO allowed set
+#      (--expect-content-identical). Any difference stops the run and is reported; nothing is excluded silently.
+#   3b. --proof-control (explicit, labelled): additionally builds variant patched3 = 0001-0003, the same
+#      pipeline with only 0004 missing, and proves that libguac.so differs between the 0001-0004 and the
+#      0001-0003 build (base and final), the only differences being the allowed paths, and that patched3
+#      equals CONTROL in every regular file except libguac-client-rdp.so.* and libguac-client-rdp.a (--expect-rdp-client-only). It is the proof CONTROL for the 0004 test runs, never the product.
+#   4. export: docker save | gzip -n of all four images, SHA-256 and image IDs recorded
+#
+# It never pushes, never logs in to a registry and never publishes. It pulls only the
+# pinned upstream image (BASE) and the published final image of SOURCE-PINS for the equivalence
+# references (read-only pulls). <run-dir> must be an absolute path outside the repository.
+# --dry-checks stops after step 1. Classic image store only: run it inside an isolated DinD
+# container on an isolated Docker host (classic graphdriver store, buildx builder "default" with the docker driver); README.
+#
+# Output (everything under <run-dir>, created here, must not exist):
+#   RESULT.txt  the table of archive path, archive SHA-256 and image ID (also on stdout)
+#   archives/   <name>.tar.gz of control-base, patched-base, control-final, patched-final
+#   records/    stage-1 records and the build record per variant
+#   logs/       one log per step
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN="${1:?usage: $0 <run-dir> [--dry-checks] [--proof-control]}"
+DRY=0
+PROOF=0
+for a in "${@:2}"; do
+  case "$a" in --dry-checks) DRY=1 ;; --proof-control) PROOF=1 ;; *) echo "usage: $0 <run-dir> [--dry-checks] [--proof-control]" >&2; exit 2 ;; esac
+done
+
+die() { echo "FAIL: $1" >&2; exit 1; }
+step() { echo; echo "=== $(date -u +%H:%M:%SZ) $1"; }
+
+# the run directory is resolved before anything else: absolute, and never inside the repository
+[[ "$RUN" == /* ]] || die "the run directory '$RUN' must be an absolute path"
+case "$RUN/" in "$ROOT"/*) die "the run directory '$RUN' is inside the repository $ROOT" ;; esac
+cd "$ROOT"
+
+# ---- preconditions
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die "run this on a Linux x86_64 host (found $(uname -s) $(uname -m))"
+for c in docker git python3 gzip tar; do command -v "$c" >/dev/null || die "$c is not installed"; done
+command -v sha256sum >/dev/null || die "sha256sum is not installed"
+[[ ! -e "$RUN" ]] || die "$RUN already exists; use a new run directory"
+[[ -z "$(git status --porcelain)" ]] || die "the working tree is not clean; commit first (the build record names the commit)"
+mkdir -p "$RUN"/{archives,records,logs}
+RUN="$(cd "$RUN" && pwd)"
+RUNNAME="$(basename "$RUN" | tr -c 'A-Za-z0-9_.-' '_')"
+export GUACD_SOURCE_RECORD_DIR="$RUN/records"
+HEAD_SHA="$(git rev-parse HEAD)"
+
+# shellcheck source=scripts/guacd-source-lib.sh
+source "$ROOT/scripts/guacd-source-lib.sh"
+check_buildx_driver_text "$(docker buildx inspect --builder default 2>&1)" || exit 1
+check_classic_store || exit 1
+PUBLISHED="$(pins_get "$ROOT/SOURCE-PINS" published.final-ref)"
+[[ "$PUBLISHED" =~ ^ghcr\.io/[a-z0-9-]+/[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]] || die "SOURCE-PINS published.final-ref is malformed"
+TZV="$(pins_get "$ROOT/SOURCE-PINS" tzdata.version)"
+{
+  echo "repo_head=$HEAD_SHA"
+  echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "pins_sha256=$(sha256_file "$ROOT/SOURCE-PINS")"
+  docker version --format 'docker_client={{.Client.Version}} docker_server={{.Server.Version}}' 2>&1 || true
+  docker buildx version 2>&1 || true
+  docker info --format 'storage_driver={{.Driver}} driver_status={{.DriverStatus}}' 2>&1 || true
+  docker buildx inspect --builder default 2>&1 || true
+} > "$RUN/records/host.txt"
+
+# ---- 1. static checks (the upstream clone comes first: the source-tree proofs of the tests need it)
+step "cloning the upstream source once"
+git clone -q --filter=blob:none https://github.com/apache/guacamole-server.git "$RUN/upstream"
+export GUACAMOLE_SERVER_SRC="$RUN/upstream"
+export GUACD_TEST_UPSTREAM_CLONE="$RUN/upstream"
+step "static checks"
+scripts/check-workflows | tee "$RUN/logs/check-workflows.log"
+scripts/check-public-hygiene --repo "$ROOT" | tee "$RUN/logs/check-public-hygiene.log"
+tests/guacd-image-gate-test.sh --no-docker > "$RUN/logs/tests-no-docker.log" 2>&1 || { tail -n 20 "$RUN/logs/tests-no-docker.log"; die "the Docker-free tests failed"; }
+tail -n 1 "$RUN/logs/tests-no-docker.log"
+if grep -q 'source-tree proofs' "$RUN/logs/tests-no-docker.log"; then die "the source-tree proofs were skipped; the run is not valid"; fi
+[[ $DRY -eq 1 ]] && { echo "dry checks done"; exit 0; }
+
+# ---- 2. stage 1, stage 2, gate
+declare -A BASE_TAG FINAL_TAG BASE_ID FINAL_ID
+VARIANTS=(control patched)
+[[ $PROOF -eq 1 ]] && VARIANTS+=(patched3)
+for v in "${VARIANTS[@]}"; do
+  step "$v: stage 1"
+  scripts/build-guacd-source-base "$v" 2>&1 | tee "$RUN/logs/stage1-$v.log"
+  rec="$RUN/records/source-base-$v.record"
+  [[ -f "$rec" ]] || die "no stage-1 record for $v"
+  # the build context's Dockerfile of every non-noise variant must be upstream's, byte for byte (cache and records unchanged)
+  [[ "$(pins_get "$rec" build_dockerfile_blob)" == "$(pins_get "$ROOT/SOURCE-PINS" guacamole-server.dockerfile-blob)" ]] \
+    || die "$v: the stage-1 build context Dockerfile is not the pinned upstream Dockerfile"
+  # dependency-stage cache record (FreeRDP embeds __DATE__/__TIME__): the first variant's stages may be built or
+  # cached; every later variant must reuse them from the build cache, else the same-run strict ELF
+  # comparisons are invalid and the run stops (fail closed)
+  if [[ "$v" == "${VARIANTS[0]}" ]]; then mode=record; else mode=require-cached; fi
+  python3 -I "$ROOT/scripts/guacd-gate-helper.py" cache-report "$RUN/logs/stage1-$v.log" "$mode" | tee "$RUN/records/cache-$v.txt" \
+    || die "$v: a dependency stage was rebuilt (build-cache miss); the comparison with the first variant would be invalid; rerun"
+  BASE_TAG[$v]="$(pins_get "$rec" tag)"
+  BASE_ID[$v]="$(pins_get "$rec" image_id)"
+
+  step "$v: stage 2 (source mode, tzdata from SOURCE-PINS)"
+  FINAL_TAG[$v]="guacd-src:$v-$RUNNAME"
+  GUACD_SOURCE_BASE_ID="${BASE_ID[$v]}" REVISION="$HEAD_SHA" RUN_ID="local-$v" \
+    scripts/build-guacd-image "${FINAL_TAG[$v]}" 2>&1 | tee "$RUN/logs/stage2-$v.log"
+  FINAL_ID[$v]="$(docker image inspect --format '{{.Id}}' "${FINAL_TAG[$v]}")"
+  docker image inspect "${FINAL_ID[$v]}" > "$RUN/records/final-$v-inspect.json"
+
+  step "$v: image gate (source mode)"
+  GUACD_SOURCE_BASE_ID="${BASE_ID[$v]}" scripts/guacd-image-gate "${FINAL_TAG[$v]}" "${BASE_ID[$v]}" 2>&1 | tee "$RUN/logs/gate-$v.log"
+  tail -n 1 "$RUN/logs/gate-$v.log" | grep -q '=== gate passed' || die "the gate did not pass for $v"
+done
+
+# ---- 2b. noise baseline: rebuild CONTROL stage 1 once (guacamole-server and runtime stages forced to rebuild, the
+# dependency stages from the cache) so the equivalence rule can first be applied to two builds of the SAME inputs
+step "noise baseline: rebuild CONTROL stage 1"
+GUACD_NOISE_REBUILD=1 scripts/build-guacd-source-base control 2>&1 | tee "$RUN/logs/stage1-control-noise.log"
+NOISE_REC="$RUN/records/source-base-control-noise.record"
+[[ -f "$NOISE_REC" ]] || die "no stage-1 record for the noise baseline"
+NOISE_ID="$(pins_get "$NOISE_REC" image_id)"
+[[ "$(pins_get "$NOISE_REC" build_dockerfile_blob)" != "$(pins_get "$ROOT/SOURCE-PINS" guacamole-server.dockerfile-blob)" ]] \
+  || die "noise baseline: the noise build context carries the pinned Dockerfile, so no nonce was injected"
+python3 -I "$ROOT/scripts/guacd-gate-helper.py" cache-report "$RUN/logs/stage1-control-noise.log" require-cached | tee "$RUN/records/cache-control-noise.txt" \
+  || die "noise baseline: a dependency stage was rebuilt (build-cache miss); rerun"
+# the baseline must be a real rebuild: guacamole-server RUN steps DONE and a nonce-injected context
+# The proof that the guacamole-server stage really rebuilt is the pair: the noise Dockerfile blob differs from the pinned
+# upstream blob (checked above) and every guacamole-server RUN step is DONE (stage-rebuilt below). The image ID is
+# information only: the runtime stage's COPY --from can be a content cache hit and give a byte-identical image.
+if [[ "$NOISE_ID" == "${BASE_ID[control]}" ]]; then
+  echo "noise baseline: the rebuild has the same image ID as the first CONTROL (${BASE_ID[control]}): byte-identical runtime (COPY cache hit by content); continuing to the content comparison" | tee -a "$RUN/records/cache-control-noise.txt"
+else
+  echo "noise baseline: image ID ${NOISE_ID} differs from the first CONTROL ${BASE_ID[control]}" | tee -a "$RUN/records/cache-control-noise.txt"
+fi
+python3 -I "$ROOT/scripts/guacd-gate-helper.py" stage-rebuilt "$RUN/logs/stage1-control-noise.log" guacamole-server | tee -a "$RUN/records/cache-control-noise.txt" \
+  || die "noise baseline: the guacamole-server stage was not rebuilt (CACHED); the baseline is invalid"
+
+# ---- 3. equivalence
+step "equivalence"
+UPSTREAM_BASE="$(tr -d '[:space:]' < "$ROOT/BASE")"
+docker pull --platform linux/amd64 "$UPSTREAM_BASE" > "$RUN/logs/pull-upstream-base.log" 2>&1 || die "cannot pull the upstream base"
+EQ="$ROOT/scripts/guacd-base-equivalence"
+E="$RUN/records"
+python3 -I "$EQ" collect "$UPSTREAM_BASE" "$E/eq-upstream-base.json"
+python3 -I "$EQ" collect "${BASE_ID[control]}" "$E/eq-control-base.json"
+python3 -I "$EQ" collect "${BASE_ID[patched]}" "$E/eq-patched-base.json"
+python3 -I "$EQ" collect "$NOISE_ID" "$E/eq-control-noise-base.json"
+echo "-- NOISE BASELINE: CONTROL base vs its rebuild, strict under the same content rule (no allowed set, nothing excluded)"
+python3 -I "$EQ" compare "$E/eq-control-base.json" "$E/eq-control-noise-base.json" --expect-content-identical 2>&1 | tee "$RUN/logs/noise-baseline.log" \
+  || die "NOISE BASELINE FAILED: two builds of the same CONTROL inputs differ (see logs/noise-baseline.log); report it, do not exclude the file"
+python3 -I "$EQ" collect "${FINAL_ID[control]}" "$E/eq-control-final.json"
+python3 -I "$EQ" collect "${FINAL_ID[patched]}" "$E/eq-patched-final.json"
+if [[ $PROOF -eq 1 ]]; then
+  python3 -I "$EQ" collect "${BASE_ID[patched3]}" "$E/eq-patched3-base.json"
+  python3 -I "$EQ" collect "${FINAL_ID[patched3]}" "$E/eq-patched3-final.json"
+fi
+docker pull --platform linux/amd64 "$PUBLISHED" > "$RUN/logs/pull-published-final.log" 2>&1 || die "cannot pull the published final image $PUBLISHED"
+python3 -I "$EQ" collect "$PUBLISHED" "$E/eq-published-final.json"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["apk"];t="tzdata-"+sys.argv[2];sys.exit(0 if t in a else 1)' "$E/eq-published-final.json" "$TZV" \
+  || die "the published final image does not hold tzdata-$TZV (SOURCE-PINS tzdata.version)"
+echo "ok: the published final image holds tzdata-$TZV"
+{
+  echo "-- CONTROL base vs upstream base (no difference allowed except the one pinned ca-certificates version, SOURCE-PINS allow.diff.apk)"
+  python3 -I "$EQ" compare "$E/eq-upstream-base.json" "$E/eq-control-base.json" --allow-pins "$ROOT/SOURCE-PINS"
+  echo "-- PATCHED base vs CONTROL base (content may differ only in the 0004 allowed set; libguac.so must differ)"
+  python3 -I "$EQ" compare "$E/eq-control-base.json" "$E/eq-patched-base.json" --expect-rdp-client-diff --expect-0004-abi-diff
+  echo "-- PATCHED final vs CONTROL final (same rule)"
+  python3 -I "$EQ" compare "$E/eq-control-final.json" "$E/eq-patched-final.json" --expect-rdp-client-diff --expect-0004-abi-diff
+  if [[ $PROOF -eq 1 ]]; then
+    echo "-- PATCHED(0001-0004) base vs the 0001-0003 build (PROOF CONTROL patched3): libguac.so must differ, nothing else beyond the three allowed paths"
+    python3 -I "$EQ" compare "$E/eq-patched3-base.json" "$E/eq-patched-base.json" --expect-0004-abi-diff
+    echo "-- PATCHED(0001-0004) final vs the 0001-0003 final"
+    python3 -I "$EQ" compare "$E/eq-patched3-final.json" "$E/eq-patched-final.json" --expect-0004-abi-diff
+    echo "-- the 0001-0003 base and final vs CONTROL (every regular file strict; only libguac-client-rdp.so.* and libguac-client-rdp.a differ; this build has no 0004)"
+    python3 -I "$EQ" compare "$E/eq-control-base.json" "$E/eq-patched3-base.json" --expect-rdp-client-diff --expect-rdp-client-only
+    python3 -I "$EQ" compare "$E/eq-control-final.json" "$E/eq-patched3-final.json" --expect-rdp-client-diff --expect-rdp-client-only
+  fi
+} 2>&1 | tee "$RUN/logs/equivalence.log"
+{
+  echo "-- CONTROL final vs the published final image (no difference allowed)"
+  python3 -I "$EQ" compare "$E/eq-published-final.json" "$E/eq-control-final.json" --allow-pins "$ROOT/SOURCE-PINS"
+  echo "-- PATCHED final vs the published final image (ca-certificates allowance; content differences only where CONTROL differs identically, or in the 0004 allowed set; libguac.so must differ from CONTROL)"
+  python3 -I "$EQ" compare "$E/eq-published-final.json" "$E/eq-patched-final.json" --expect-rdp-client-diff --expect-0004-abi-diff --published-control "$E/eq-control-final.json" --control-image-id "${FINAL_ID[control]}" --allow-pins "$ROOT/SOURCE-PINS"
+} 2>&1 | tee -a "$RUN/logs/equivalence.log"
+
+# ---- 4. export
+step "export archives"
+save() { # save <name> <tag> <recorded id>
+  local name="$1" tag="$2" want="$3" out="$RUN/archives/$1.tar.gz" id cfg
+  [[ "$(docker image inspect --format '{{.Id}}' "$tag")" == "$want" ]] || die "the tag $tag no longer points at the recorded $want"
+  docker save "$tag" | gzip -n > "$out"
+  id="$want"
+  cfg="$(gzip -dc "$out" | tar -xO manifest.json | python3 -I -c 'import sys,json,re;m=json.load(sys.stdin)[0];print("sha256:"+re.search(r"([0-9a-f]{64})",m["Config"]).group(1))')"
+  check_id_equals_config_digest "$id" "$cfg" || die "archive $name: the recorded ID is not the archive config digest"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$out" "$(sha256_file "$out")" "$id" "$cfg" >> "$RUN/RESULT.txt"
+}
+printf 'name\tarchive\tarchive_sha256\timage_id\tconfig_digest\n' > "$RUN/RESULT.txt"
+save control-base "${BASE_TAG[control]}" "${BASE_ID[control]}"
+save patched-base "${BASE_TAG[patched]}" "${BASE_ID[patched]}"
+save control-final "${FINAL_TAG[control]}" "${FINAL_ID[control]}"
+save patched-final "${FINAL_TAG[patched]}" "${FINAL_ID[patched]}"
+if [[ $PROOF -eq 1 ]]; then
+  save patched3-base "${BASE_TAG[patched3]}" "${BASE_ID[patched3]}"
+  save patched3-final "${FINAL_TAG[patched3]}" "${FINAL_ID[patched3]}"
+fi
+cat "$RUN/RESULT.txt"
+
+echo
+echo "=== done. For the test kit (final images):"
+for v in patched control $([[ $PROOF -eq 1 ]] && echo patched3); do
+  row="$(grep -P "^$v-final\t" "$RUN/RESULT.txt")"
+  IFS=$'\t' read -r _ path sum id _ <<<"$row"
+  echo "  $v: CAP_GUACD_ARCHIVE=$path CAP_GUACD_ARCHIVE_SHA256=$sum CAP_GUACD_IMAGE_ID=$id"
+done

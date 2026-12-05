@@ -1,0 +1,94 @@
+# SOURCE-PINS: every pin of the source-built guacd base (stage 1). Read by
+# scripts/build-guacd-source-base, scripts/build-guacd-image (source mode) and
+# scripts/guacd-image-gate (source mode). One key=value per line, no quoting.
+# The SHA-256 of this whole file is part of the stage-1 tag and a stage-1 label.
+# The expected hashes below are ALSO constants inside scripts/build-guacd-source-base;
+# the script refuses when the two disagree, so this file alone is never the anchor.
+
+# apache/guacamole-server tag 1.6.0
+guacamole-server.commit=1f664e08feae6e7d15d8146b78acab2e6fb470ae
+guacamole-server.tree=2d7ad5663f6cd1980c41e6bb6d35bf062bc94456
+guacamole-server.rdp-c-blob=aad1763b855b18c099a5aefe08d165e998f38bee
+guacamole-server.rdp-c-sha256=392423580bd8594a96b03f09f2e556828a2b7c8ef31bafae1849ffa2eb3272d0
+guacamole-server.dockerfile-blob=8ec9f4b69bf8da23003efd2d3427080ac15f5302
+guacamole-server.dockerfile-sha256=85789ea976d9b7a8f040e305faf3c76bfaddda3bbb32e4086a3627cfcc20a105
+guacamole-server.rwlock-c-blob=1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b
+guacamole-server.rwlock-h-blob=88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0
+
+# Ordered patch list for variant "patched" = 0001-0004 (variant "control" applies none; variant "patched3" = 0001-0003 is the
+# same-pipeline proof CONTROL for 0004 and is never the product).
+# "after" is the git blob of src/protocols/rdp/rdp.c once the file has been applied.
+patch.1.file=patches/0001-GUACAMOLE-2221-loop-exit-only.diff
+patch.1.sha256=bbcd039e589da81b4a49e16ddd9977c4e7781a07a2288e214e6f1639bd7cd3fb
+patch.1.after-blob=75b4593f9e0154d46f3e28fe700c34e9abf37c75
+patch.1.provenance=upstream bf1b62d3 hunk 2 only
+patch.2.file=patches/0002-GUACAMOLE-2255.diff
+patch.2.sha256=ad6a64495d54d808dd63e1f360c750e469d29e60a317da80a90822f3d26bee59
+patch.2.after-blob=f0741580c604a923c5d3131d8e82068a2bc6fa7b
+patch.2.provenance=upstream 22e01934
+patch.3.file=patches/0003-LOCAL-keep-disconnect-mapping.diff
+patch.3.sha256=5e7dc3c9f7a6807f058ba08ccbfda600a6b3f7ee143cfb5b5d48f3374fbb055d
+patch.3.after-blob=337237f8d6be0ea13cc826fedc4656a4f468c6d1
+patch.3.provenance=ours, not upstream
+patch.4.file=patches/0004-GUACAMOLE-1998.diff
+patch.4.sha256=321e50bbf31af8d383dce0b1301f28dcf9fdf080515088c2d39abd5e2c13285b
+patch.4.after-blob=337237f8d6be0ea13cc826fedc4656a4f468c6d1
+patch.4.provenance=upstream b8e4a4df5516c9d249ce2de30832e861ebb1407f (git diff b8e4a4df^ b8e4a4df, rwlock.c and rwlock.h only; merge 35f9e61e; owner approval 2026-12-04; ae18aaa5 is NOT included)
+# patch.N.after-blob is the blob of src/protocols/rdp/rdp.c after patch N (0004 does not touch rdp.c, so it stays
+# 337237f8). The two rwlock blobs below are the blobs of src/libguac/rwlock.c and
+# src/libguac/guacamole/rwlock.h once 0001-0004 are applied (variants control and patched3 keep the pristine blobs above).
+patched.rwlock-c-blob=925a2c14837954a54f33a87189b2913723a8177b
+patched.rwlock-h-blob=90a4546d231d66a1a19ed32c54a1f5229599630d
+patched.rdp-c-blob=337237f8d6be0ea13cc826fedc4656a4f468c6d1
+patched.rdp-c-sha256=49aedc4bb7952496db7bbb2a2561f01fc6b8ace770e86a4de1508245c054bf7b
+control.rdp-c-blob=aad1763b855b18c099a5aefe08d165e998f38bee
+
+# Alpine 3.18 image whose rootfs diff-ID equals the first layer of the upstream guacd
+# image pinned in BASE (checked against the registry on 2026-12-04): the multi-arch
+# index digest, and its linux/amd64 manifest.
+alpine.index-digest=sha256:de0eb0b3f2a47ba1eb89389859a9bd88b28e82f5826b6969ad604979713c2d4f
+alpine.amd64-manifest=sha256:fd032399cd767f310a1d1274e81cab9f0fd8a49b3589eba2c3420228cd45b6a7
+alpine.first-layer-diff-id=sha256:f44f286046d9443b2aeb895c0e1f4e688698247427bca4d15112c8e3432a803e
+
+# Library pins: the tag whose version is installed in the upstream image (read from
+# its /opt/guacamole/lib file names and pkg-config files) and the commit it resolves to
+# (git ls-remote; the peeled commit for annotated tags). The build passes the COMMIT.
+with.freerdp.tag=2.11.7
+with.freerdp.commit=7f6cc93c21d7f0faad6daacca06f494f29ce882c
+with.libssh2.tag=libssh2-1.11.1
+with.libssh2.commit=a312b43325e3383c865a87bb1d26cb52e3292641
+with.libtelnet.tag=0.23
+with.libtelnet.commit=c979e8a9d23cfec82dec81be82c3c8f9139fa04a
+with.libvncclient.tag=LibVNCServer-0.9.15
+with.libvncclient.commit=9b54b1ec32731bd23158ca014dc18014db4194c3
+with.libwebsockets.tag=v4.3.5
+with.libwebsockets.commit=ab9df9cfc39de7a49967f18387b6b76310947442
+
+# The published final image (upstream guacd + the tzdata layer) that the product pins today.
+# The runbook compares CONTROL and PATCHED finals with it (spec 3.3) and verifies the
+# tzdata version below against it.
+published.final-ref=ghcr.io/msadeem/guacd-tzdata@sha256:0b177e32c00124e524af19e1b4b819922f06a3b2f7febb03e9ad90d5d6181106
+
+# The ONE accepted dependency difference against the upstream base and the published final
+# image (owner ruling 2026-12-04): Alpine 3.18 now serves only the newer ca-certificates
+# package (the old .apk is gone). Format: <package>:<old version>-><new version>. Used only by
+# scripts/guacd-base-equivalence --allow-pins, and only against those two references.
+allow.diff.apk=ca-certificates:20241121-r1->20261020-r0
+
+# Pinned package sets: `apk info -v` (C-locale sorted) of the stage-1 image and of its builder stage, from the
+# qualified build. Stage 1 refuses any difference (scripts/build-guacd-source-base, check_apk_list). The Alpine 3.18
+# index is not frozen (it already replaced ca-certificates, see allow.diff.apk), so a drifted package fails the build
+# instead of being published.
+# Regenerate (only when the lists are deliberately re-qualified): in the stage-1 image,
+#   docker run --rm --entrypoint sh <stage-1 image> -c 'apk info -v' | LC_ALL=C sort > pins/apk-runtime.txt
+# and the same command in the builder stage (docker buildx build --target builder ...) for pins/apk-builder.txt; then update
+# apk.*.sha256 here and the EXP_APK_* constants in scripts/build-guacd-source-base. The files are raw output (apk-tools
+# warnings and, for the runtime list, nothing else; the final image's tzdata is not in a stage-1 list).
+apk.runtime.file=pins/apk-runtime.txt
+apk.runtime.sha256=59c3fe631d6b0934e1539ace3f0b2b863579b5c40a6c3ff3e10e86cba3545aee
+apk.builder.file=pins/apk-builder.txt
+apk.builder.sha256=65fe575bdb155ca8eba273638c952faf6a004a8c506b3a8db6c0edad9fbb8658
+
+platform=linux/amd64
+# tzdata of the published image (label guacd-tzdata.tzdata-version of that image)
+tzdata.version=2025b-r0

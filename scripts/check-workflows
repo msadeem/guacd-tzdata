@@ -138,7 +138,7 @@ if pub:
     # step order inside the publish job: no credential before the gate, push bound to the gate
     pl = jobs.get("publish", [])
     names = [m.group(1) for l in pl for m in [re.match(r"^\s{6}- name: (.*)$", l)] if m]
-    order = ["Build", "Gate", "Log in", "Refuse a re-publish", "Push", "Attest", "Summary"]
+    order = ["Use the classic image store", "Stage 1", "Build", "Gate", "Log in", "Refuse a re-publish", "Push", "Attest", "Summary"]
     pos = []
     for o in order:
         hit = [i for i, n in enumerate(names) if n.startswith(o)]
@@ -176,13 +176,100 @@ if pub:
 base = read("BASE").strip()
 if not re.match(r"^guacamole/guacd@sha256:[0-9a-f]{64}$", base):
     err("BASE is not a guacamole/guacd@sha256:<64 hex> reference")
-for rel in [os.path.relpath(w, root) for w in wfs] + ["scripts/build-guacd-image"]:
+script_dir = os.path.join(root, "scripts")
+scripts = sorted("scripts/" + n for n in (os.listdir(script_dir) if os.path.isdir(script_dir) else [])
+                 if os.path.isfile(os.path.join(script_dir, n)))
+for rel in [os.path.relpath(w, root) for w in wfs] + scripts + ["Dockerfile"]:
     if re.search(r"sha256:[0-9a-f]{64}", read(rel)):
-        err("%s carries a literal digest; BASE is the only home" % rel)
+        err("%s carries a literal digest; BASE and SOURCE-PINS are the only homes" % rel)
+for need in ("scripts/build-guacd-source-base", "scripts/guacd-source-lib.sh", "scripts/guacd-base-equivalence"):
+    if need not in scripts:
+        err("%s is missing" % need)
+
+# SOURCE-PINS: the second allowed home of digests; its shape is checked here, its values by
+# scripts/build-guacd-source-base against its own constants.
+pins_txt = read("SOURCE-PINS")
+pins = {}
+for ln in pins_txt.splitlines():
+    if ln.strip() and not ln.lstrip().startswith("#") and "=" in ln:
+        k, v = ln.split("=", 1)
+        if k in pins:
+            err("SOURCE-PINS repeats the key %s" % k)
+        pins[k] = v
+for k in ("guacamole-server.commit", "guacamole-server.tree", "guacamole-server.rdp-c-blob", "guacamole-server.dockerfile-blob",
+          "patched.rdp-c-blob", "control.rdp-c-blob", "guacamole-server.rwlock-c-blob", "guacamole-server.rwlock-h-blob",
+          "patched.rwlock-c-blob", "patched.rwlock-h-blob") + tuple("with.%s.commit" % n for n in ("freerdp", "libssh2", "libtelnet", "libvncclient", "libwebsockets")):
+    if not re.match(r"^[0-9a-f]{40}$", pins.get(k, "")):
+        err("SOURCE-PINS %s is not a 40-hex value" % k)
+for k in ("alpine.index-digest", "alpine.amd64-manifest", "alpine.first-layer-diff-id"):
+    if not re.match(r"^sha256:[0-9a-f]{64}$", pins.get(k, "")):
+        err("SOURCE-PINS %s is not sha256:<64 hex>" % k)
+for k in ("guacamole-server.rdp-c-sha256", "guacamole-server.dockerfile-sha256", "patched.rdp-c-sha256"):
+    if not re.match(r"^[0-9a-f]{64}$", pins.get(k, "")):
+        err("SOURCE-PINS %s is not a 64-hex value" % k)
+if not re.match(r"^ghcr\.io/[a-z0-9-]+/[a-z0-9-]+@sha256:[0-9a-f]{64}$", pins.get("published.final-ref", "")):
+    err("SOURCE-PINS published.final-ref is not ghcr.io/<owner>/<name>@sha256:<64 hex>")
+if not re.match(r"^[a-z0-9][a-z0-9+._-]*:[0-9A-Za-z._]+-r[0-9]+->[0-9A-Za-z._]+-r[0-9]+$", pins.get("allow.diff.apk", "")):
+    err("SOURCE-PINS allow.diff.apk is not <package>:<old version>-><new version>")
+if not re.match(r"^[0-9A-Za-z._-]+$", pins.get("tzdata.version", "")):
+    err("SOURCE-PINS tzdata.version is missing or malformed")
+for k, f in (("apk.runtime", "pins/apk-runtime.txt"), ("apk.builder", "pins/apk-builder.txt")):
+    if pins.get(k + ".file") != f:
+        err("SOURCE-PINS %s.file is not %s" % (k, f))
+    if not re.match(r"^[0-9a-f]{64}$", pins.get(k + ".sha256", "")):
+        err("SOURCE-PINS %s.sha256 is not a 64-hex value" % k)
+    elif os.path.isfile(os.path.join(root, f)):
+        import hashlib
+        if hashlib.sha256(open(os.path.join(root, f), "rb").read()).hexdigest() != pins[k + ".sha256"]:
+            err("%s does not hash to SOURCE-PINS %s.sha256" % (f, k))
+    else:
+        err("%s is missing" % f)
+if pins.get("platform") != "linux/amd64":
+    err("SOURCE-PINS platform must be linux/amd64")
+n_patch = 0
+while "patch.%d.file" % (n_patch + 1) in pins:
+    n_patch += 1
+    i = n_patch
+    if not re.match(r"^patches/[0-9]{4}-[A-Za-z0-9._-]+\.diff$", pins["patch.%d.file" % i]):
+        err("SOURCE-PINS patch.%d.file is not patches/<NNNN>-<name>.diff" % i)
+    if not re.match(r"^[0-9a-f]{64}$", pins.get("patch.%d.sha256" % i, "")) or not re.match(r"^[0-9a-f]{40}$", pins.get("patch.%d.after-blob" % i, "")):
+        err("SOURCE-PINS patch.%d needs a 64-hex sha256 and a 40-hex after-blob" % i)
+    if not pins.get("patch.%d.provenance" % i):
+        err("SOURCE-PINS patch.%d has no provenance" % i)
+if n_patch == 0:
+    err("SOURCE-PINS has no patch list")
+extra_keys = [k for k in pins if re.match(r"^patch\.[0-9]+\.", k) and int(k.split(".")[1]) > n_patch]
+if extra_keys:
+    err("SOURCE-PINS has patch keys beyond a gap-free list: %s" % sorted(extra_keys))
 if 'BASE' not in read("scripts/build-guacd-image") or '"$ROOT/BASE"' not in read("scripts/build-guacd-image"):
     err("scripts/build-guacd-image does not read the BASE file")
-if '$(cat BASE)' not in pub:
-    err("publish.yml does not read the BASE file")
+for wfname, wftext in (("publish.yml", pub), ("ci.yml", ci)):
+    # each requirement is a whole line of a step, so a comment cannot satisfy it
+    for desc, pat in (
+            ("scripts/build-guacd-source-base patched", r"^\s+scripts/build-guacd-source-base patched$"),
+            ("GUACD_SOURCE_BASE_ID", r'^\s+echo "GUACD_SOURCE_BASE_ID=\$id"$'),
+            ("GUACD_EXPECT_MODE=patched-source", r'^\s+echo "GUACD_EXPECT_MODE=patched-source"$')):
+        if not re.search(pat, wftext, re.M):
+            err("%s does not build and gate the patched source image (missing %s)" % (wfname, desc))
+    if not re.search(r'^\s+run: scripts/guacd-image-gate (?:"[^"]+"|\S+) "\$GUACD_SOURCE_BASE_ID"$', wftext, re.M):
+        err("%s gate step does not pass the stage-1 image ID as the base" % wfname)
+    if "$(cat BASE)" in wftext:
+        err("%s gates against the upstream BASE instead of the source-built base" % wfname)
+    # the classic image store step, PER JOB: every job that runs stage 1 must have it, with the jq merge and the
+    # restart as whole lines, before buildx is set up
+    for jname, jl in jobs_of(wftext.splitlines()).items():
+        jtext = "\n".join(jl)
+        if not re.search(r"^\s+scripts/build-guacd-source-base patched$", jtext, re.M):
+            continue
+        pos_store = [i for i, l in enumerate(jl) if re.match(r"^\s+- name: Use the classic image store$", l)]
+        pos_bx = [i for i, l in enumerate(jl) if re.match(r"^\s+(?:- )?uses: docker/setup-buildx-action@", l)]
+        need = (r"""^\s+printf '%s' "\$cur" \| jq '\.features = \(\(\.features // \{\}\) \+ \{"containerd-snapshotter": false\}\)' \| sudo tee "\$f" > /dev/null$""",
+                r"^\s+sudo systemctl restart docker$",
+                r"""^\s+if \[ -z "\$status" \] \|\| printf '%s' "\$status" \| grep -q 'io\.containerd\.snapshotter'; then$""")
+        if len(pos_store) != 1 or any(not re.search(n, jtext, re.M) for n in need):
+            err("%s job %s lacks the 'Use the classic image store' step (daemon.json containerd-snapshotter false, restart, assertion)" % (wfname, jname))
+        elif pos_bx and pos_store[0] > min(pos_bx):
+            err("%s job %s sets up buildx before the classic image store step" % (wfname, jname))
 
 df = read("Dockerfile")
 if df:
@@ -219,7 +306,7 @@ if df:
             "org.opencontainers.image.source", "org.opencontainers.image.revision",
             "org.opencontainers.image.created", "org.opencontainers.image.base.name",
             "org.opencontainers.image.base.digest", "guacd-tzdata.tzdata-version",
-            "guacd-tzdata.workflow-run-id"])
+            "guacd-tzdata.workflow-run-id", "guacd-tzdata.mode", "guacd-tzdata.patch-set"])
         if keys != wantk:
             err("Dockerfile label keys must be exactly %s, found %s" % (wantk, keys))
         for k, v in pairs:
@@ -237,4 +324,4 @@ if errors:
     print("\n".join(errors))
     print("static check: %d failure(s)" % len(errors))
     sys.exit(1)
-print("ok: static checks (pins, triggers, permissions, attest inputs, BASE, labels)")
+print("ok: static checks (pins, SOURCE-PINS, triggers, permissions, attest inputs, BASE, labels)")

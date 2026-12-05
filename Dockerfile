@@ -3,11 +3,15 @@
 #
 # The upstream guacd image ships no time-zone database (no /usr/share/zoneinfo),
 # so every requested zone silently runs as UTC. This image adds exactly one
-# layer on top of the pinned upstream image: the Alpine `tzdata` package.
-# Remove this repository's image when upstream ships a time-zone database.
+# layer on top of a base: the Alpine `tzdata` package.
 #
-# BASE and TZDATA_VERSION have no defaults: scripts/build-guacd-image supplies
-# them (BASE from the BASE file, TZDATA_VERSION probed from the package index).
+# Two modes, chosen by scripts/build-guacd-image:
+#   source mode (the published one): BASE is the local stage-1 image built from source with
+#     patches 0001-0004 by scripts/build-guacd-source-base; TZDATA_VERSION comes from SOURCE-PINS.
+#   upstream mode (GUACD_SOURCE_BASE_ID unset): BASE is the pinned upstream image of the BASE
+#     file; TZDATA_VERSION is probed from the package index with the probe stage below.
+# Remove this repository's image when upstream ships a time-zone database.
+# BASE, TZDATA_VERSION, MODE and PATCH_SET have no defaults: the script supplies them.
 
 ARG BASE
 
@@ -24,6 +28,8 @@ ARG TZDATA_VERSION
 ARG REVISION
 ARG CREATED
 ARG RUN_ID
+ARG MODE
+ARG PATCH_SET
 USER root
 RUN apk add --no-cache "tzdata=${TZDATA_VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/msadeem/guacd-tzdata" \
@@ -32,5 +38,7 @@ LABEL org.opencontainers.image.source="https://github.com/msadeem/guacd-tzdata" 
       org.opencontainers.image.base.name="${BASE}" \
       org.opencontainers.image.base.digest="${BASE_DIGEST}" \
       guacd-tzdata.tzdata-version="tzdata-${TZDATA_VERSION}" \
-      guacd-tzdata.workflow-run-id="${RUN_ID}"
+      guacd-tzdata.workflow-run-id="${RUN_ID}" \
+      guacd-tzdata.mode="${MODE}" \
+      guacd-tzdata.patch-set="${PATCH_SET}"
 USER guacd

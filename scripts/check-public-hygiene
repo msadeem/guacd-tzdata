@@ -16,6 +16,7 @@ Every commit and tag date must carry the +0000 offset (a local offset would publ
 author's time zone), except for commits whose committer e-mail is exactly
 noreply@github.com (made by GitHub itself; the number skipped is printed). The repository scan refuses a dirty working tree (exit 2): it scans what will be
 pushed, so commit first. Binary blobs are scanned too (bytes decoded as latin-1).
+pins/apk-<name>.txt (raw package lists) is exempt from the ipv4-address pattern only (see APK_PIN_PATH);
 scripts/deny-patterns is exempt from the GENERIC patterns only (it holds their text);
 the private patterns and the e-mail rule still apply to it.
 
@@ -64,10 +65,21 @@ def load_patterns():
     return pats, n_extra
 
 
-def scan_text(label, text, pats, generic=True):
+# The one path-scoped exemption: the pinned package lists hold raw `apk info -v` output, whose versions can have
+# four numeric parts (a four-part number such as w.x.y.z) and so look like an IPv4 address. Only the ipv4-address generic
+# pattern, and only for a blob whose every path is pins/apk-<name>.txt; private patterns and the e-mail rule still apply.
+# The blob must also be nothing but package lines (name-version-rN), so no free text can hide behind the path
+# (git lists a blob that sits under several paths only once).
+APK_PIN_PATH = re.compile(r"^pins/apk-[a-z]+\.txt$")
+APK_PIN_LINE = re.compile(r"^[a-z0-9][a-z0-9+._-]*-[0-9][0-9A-Za-z._]*-r[0-9]+$")
+
+
+def scan_text(label, text, pats, generic=True, skip=()):
     found = []
     for name, rx in pats:
         if not generic and not name.startswith("private-pattern-"):
+            continue
+        if name in skip:
             continue
         c = sum(1 for _ in rx.finditer(text))
         if c:
@@ -127,7 +139,10 @@ def scan_repo(repo, pats):
                 label = "blob %s" % sha[:12]
             else:
                 label = "blob %s (%s)" % (sha[:12], ", ".join(sorted(paths[sha])))
-            findings += scan_text(label, text, pats, generic=not only_patterns_file)
+            is_pin = paths[sha] and all(APK_PIN_PATH.match(x) for x in paths[sha]) \
+                and all(APK_PIN_LINE.match(l) for l in text.splitlines() if l.strip())
+            skip = ("ipv4-address",) if is_pin else ()
+            findings += scan_text(label, text, pats, generic=not only_patterns_file, skip=skip)
     try:
         log = git(repo, "log", "--all", "--format=%H|%an|%ae|%cn|%ce|%s|%b%x00").decode("utf-8", "replace")
     except subprocess.CalledProcessError:

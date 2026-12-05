@@ -4,7 +4,7 @@
 #
 #   scripts/guacd-image-gate <image-ref> <base-ref>
 #   scripts/guacd-image-gate --check-layer <added-layer.tar> <base-parents.tsv>
-#   scripts/guacd-image-gate --check-config <image-config.json> <base-ref> <base-config.json>
+#   scripts/guacd-image-gate --check-config <image-config.json> <base-ref> <base-config.json> [<base-digest>]
 #
 # A successful build proves nothing about the content of the result, so this
 # reads the artifact. Every check is fatal and the gate stops at the first
@@ -17,17 +17,28 @@
 #   3. Config checks  user, entrypoint and the base label (static, no container)
 #   4. Runtime checks zoneinfo present, the offset applies, user, version label
 #
+# --check-mode <image> <base-ref> runs only the mode and patch-set label checks (after the same base checks in
+# source mode), so the tests can drive them with a stub docker.
 # --check-layer runs stage 2 alone and --check-config runs stage 3 alone. They
 # exist so the test suite (tests/guacd-image-gate-test.sh) can drive those
 # stages with hand-made inputs, without Docker. Stages 1 and 4 need a real image.
 #
-# Environment: PLATFORM (default linux/amd64), GUACD_LAYER_ALLOWLIST (default
+# Source mode: when GUACD_SOURCE_BASE_ID=sha256:<64 hex> is set, <base-ref> must be exactly that
+# ID. The base is then the local stage-1 image of scripts/build-guacd-source-base (accepted only
+# when it is the recorded image and its labels equal SOURCE-PINS; nothing is pulled) and the
+# base-name label must be the recorded local-source-build tag. Parent proof, layer allowlist,
+# config checks and runtime checks are unchanged against that base. GUACD_SOURCE_RECORD_DIR
+# names the record directory (default <repo>/out).
+#
+# Environment: GUACD_EXPECT_MODE (optional; the exact guacd-tzdata.mode label required, e.g. patched-source), PLATFORM (default linux/amd64), GUACD_LAYER_ALLOWLIST (default
 # scripts/guacd-layer-allowlist), GATED_CONFIG_DIGEST_FILE (when set, the passed image's
 # config digest is written there, so a later push can be bound to the gated image).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER="$HERE/guacd-gate-helper.py"
+# shellcheck source=scripts/guacd-source-lib.sh
+source "$HERE/guacd-source-lib.sh"
 ALLOWLIST="${GUACD_LAYER_ALLOWLIST:-$HERE/guacd-layer-allowlist}"
 PLATFORM="${PLATFORM:-linux/amd64}"
 ARCH="${PLATFORM#*/}"
@@ -47,6 +58,10 @@ usage() {
   exit 2
 }
 
+# internal state: set here, never taken from the environment
+CHECK_MODE_ONLY=0
+REC_VARIANT=""
+
 case "${1:-}" in
   --check-layer)
     [[ $# -eq 3 ]] || usage
@@ -54,9 +69,14 @@ case "${1:-}" in
     exit 0
     ;;
   --check-config)
-    [[ $# -eq 4 ]] || usage
-    stage python3 -I "$HELPER" config "$2" "$3" "$4"
+    [[ $# -eq 4 || $# -eq 5 ]] || usage
+    stage python3 -I "$HELPER" config "$2" "$3" "$4" ${5:+"$5"}
     exit 0
+    ;;
+  --check-mode)
+    [[ $# -eq 3 ]] || usage
+    CHECK_MODE_ONLY=1
+    shift
     ;;
   "" | -*) usage ;;
 esac
@@ -64,7 +84,13 @@ esac
 IMAGE="$1"
 BASE_REF="${2:-}"
 [[ -n "$BASE_REF" ]] || usage
-if [[ ! "$BASE_REF" =~ ^guacamole/guacd@sha256:[0-9a-f]{64}$ ]]; then
+SOURCE_MODE=0
+CONFIG_BASE_REF="$BASE_REF"
+if [[ -n "${GUACD_SOURCE_BASE_ID:-}" ]]; then
+  SOURCE_MODE=1
+  [[ "$BASE_REF" == "$GUACD_SOURCE_BASE_ID" && "$BASE_REF" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || die "source mode: the base reference '$BASE_REF' is not exactly GUACD_SOURCE_BASE_ID ($GUACD_SOURCE_BASE_ID)"
+elif [[ ! "$BASE_REF" =~ ^guacamole/guacd@sha256:[0-9a-f]{64}$ ]]; then
   die "the base reference '$BASE_REF' is not guacamole/guacd@sha256:<64 hex>"
 fi
 
@@ -78,8 +104,43 @@ docker_inspect() { # docker_inspect <ref>: config JSON of the platform's image
   docker image inspect --platform "$PLATFORM" "$1" 2>/dev/null || docker image inspect "$1"
 }
 
+image_label() { # image_label <ref> <key>
+  docker image inspect --platform "$PLATFORM" --format "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null \
+    || docker image inspect --format "{{index .Config.Labels \"$2\"}}" "$1"
+}
+# mode_checks <image> <record variant, empty in upstream mode>: the mode and patch-set labels. In source mode the
+# mode must be exactly "<variant of the recorded stage-1 base>-source" (never just any variant), a set
+# GUACD_EXPECT_MODE must be that same value, and the patch-set label must be what SOURCE-PINS gives for the variant.
+mode_checks() {
+  local image="$1" variant="$2" mode pset want_mode want_pset
+  mode="$(image_label "$image" guacd-tzdata.mode)"
+  pset="$(image_label "$image" guacd-tzdata.patch-set)"
+  if [[ -n "$variant" ]]; then
+    want_mode="${variant}-source"
+    want_pset="$(pins_patch_set "$HERE/../SOURCE-PINS" "$variant")" || die "mode: cannot compute the patch set of variant $variant"
+  else
+    want_mode="upstream-tzdata"; want_pset="none"
+  fi
+  [[ "$mode" == "$want_mode" ]] || die "mode: label guacd-tzdata.mode is '$mode', expected $want_mode"
+  if [[ -n "${GUACD_EXPECT_MODE:-}" && "$GUACD_EXPECT_MODE" != "$want_mode" ]]; then
+    die "mode: GUACD_EXPECT_MODE is '$GUACD_EXPECT_MODE' but the base is the recorded $want_mode one"
+  fi
+  [[ "$pset" == "$want_pset" ]] || die "mode: label guacd-tzdata.patch-set is '$pset', expected $want_pset"
+  echo "ok: mode label ($mode, patch set $pset)"
+}
 echo "=== guacd image gate: $IMAGE (base $BASE_REF, $PLATFORM)"
-docker pull --platform "$PLATFORM" "$BASE_REF" >/dev/null 2>&1 || die "cannot pull the base $BASE_REF"
+if [[ $SOURCE_MODE -eq 0 ]]; then
+  docker pull --platform "$PLATFORM" "$BASE_REF" >/dev/null 2>&1 || die "cannot pull the base $BASE_REF"
+else
+  docker_inspect "$BASE_REF" > "$WORK/base-inspect-src.json" || die "the source base $BASE_REF is not present locally (source mode never pulls)"
+  BOUT="$(python3 -I "$HELPER" source-base "$BASE_REF" "$HERE/../SOURCE-PINS" "${GUACD_SOURCE_RECORD_DIR:-$HERE/../out}" "$WORK/base-inspect-src.json" 2>&1)" \
+    || die "$BOUT"
+  echo "$BOUT"
+  CONFIG_BASE_REF="${BOUT##*base-name=}"
+  REC_VARIANT="$(sed -n 's/^ok: source base (\([a-z0-9]*\)).*/\1/p' <<<"$BOUT" | head -n1)"
+  [[ "$REC_VARIANT" =~ ^(patched|patched3|control)$ ]] || die "source mode: cannot read the variant from '$BOUT'"
+fi
+if [[ "$CHECK_MODE_ONLY" == 1 ]]; then mode_checks "$IMAGE" "$REC_VARIANT"; exit 0; fi
 docker_save "$IMAGE" "$WORK/image.tar" || die "cannot save $IMAGE"
 docker_save "$BASE_REF" "$WORK/base.tar" || die "cannot save $BASE_REF"
 stage python3 -I "$HELPER" unpack "$WORK/image.tar" "$WORK/image" "$ARCH" >/dev/null
@@ -92,7 +153,12 @@ stage python3 -I "$HELPER" layer "$WORK/image/last-layer.tar" "$WORK/base/dirs.t
 # 3. config
 docker_inspect "$IMAGE" > "$WORK/image-inspect.json" || die "cannot inspect $IMAGE"
 docker_inspect "$BASE_REF" > "$WORK/base-inspect.json" || die "cannot inspect $BASE_REF"
-stage python3 -I "$HELPER" config "$WORK/image-inspect.json" "$BASE_REF" "$WORK/base-inspect.json"
+if [[ $SOURCE_MODE -eq 1 ]]; then
+  # the final image must name the recorded stage-1 ID as its base digest
+  stage python3 -I "$HELPER" config "$WORK/image-inspect.json" "$CONFIG_BASE_REF" "$WORK/base-inspect.json" "$BASE_REF"
+else
+  stage python3 -I "$HELPER" config "$WORK/image-inspect.json" "$CONFIG_BASE_REF" "$WORK/base-inspect.json"
+fi
 
 # 4. runtime
 run() { docker run --rm --platform "$PLATFORM" --entrypoint sh "$IMAGE" -c "$1" 2>&1; }
@@ -110,6 +176,7 @@ label="$(docker image inspect --platform "$PLATFORM" --format '{{index .Config.L
   || docker image inspect --format '{{index .Config.Labels "guacd-tzdata.tzdata-version"}}' "$IMAGE")"
 [[ -n "$inst" && "$label" == "$inst" ]] || die "runtime: label guacd-tzdata.tzdata-version is '$label' but apk reports '$inst'"
 echo "ok: runtime checks (zoneinfo, +0900 and -0300, user guacd, $inst)"
+mode_checks "$IMAGE" "$REC_VARIANT"
 if [[ -n "${GATED_CONFIG_DIGEST_FILE:-}" ]]; then
   cp "$WORK/image/config-digest" "$GATED_CONFIG_DIGEST_FILE" || die "cannot write the gated config digest"
 fi
