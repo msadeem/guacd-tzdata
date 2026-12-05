@@ -270,6 +270,12 @@ mutant ci-gates-upstream .github/workflows/ci.yml 'scripts/guacd-image-gate guac
 mutant ci-no-stage1 .github/workflows/ci.yml "scripts/build-guacd-source-base patched" "scripts/build-guacd-source-base control" "ci.yml does not build and gate the patched source image (missing scripts/build-guacd-source-base patched)"
 mutant ci-no-expect-mode .github/workflows/ci.yml "GUACD_EXPECT_MODE=patched-source" "GUACD_EXPECT_MODE=x" "ci.yml does not build and gate the patched source image (missing GUACD_EXPECT_MODE=patched-source)"
 mutant pub-no-classic-store "$PUB" "name: Use the classic image store" "name: Something else" "publish.yml job publish lacks the 'Use the classic image store' step"
+mutant ci-checkout-merge-ref .github/workflows/ci.yml "          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # Source mode" "          persist-credentials: false
+      # Source mode" "ci.yml: every checkout must use 'ref: \${{ github.event.pull_request.head.sha || github.sha }}' (found 1 of 2)"
+mutant ci-checkout-persist .github/workflows/ci.yml "          persist-credentials: false
+          fetch-depth: 0" "          fetch-depth: 0" "ci.yml checkout lacks persist-credentials: false"
 mutant ci-no-classic-store .github/workflows/ci.yml '{"containerd-snapshotter": false}' '{"containerd-snapshotter": true}' "ci.yml job build-and-gate lacks the 'Use the classic image store' step"
 mutant ci-no-store-restart .github/workflows/ci.yml "          sudo systemctl restart docker
 " "          # sudo systemctl restart docker

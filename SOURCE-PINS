@@ -82,8 +82,8 @@ allow.diff.apk=ca-certificates:20241121-r1->20261020-r0
 # Regenerate (only when the lists are deliberately re-qualified): in the stage-1 image,
 #   docker run --rm --entrypoint sh <stage-1 image> -c 'apk info -v' | LC_ALL=C sort > pins/apk-runtime.txt
 # and the same command in the builder stage (docker buildx build --target builder ...) for pins/apk-builder.txt; then update
-# apk.*.sha256 here and the EXP_APK_* constants in scripts/build-guacd-source-base. The files are raw output (apk-tools
-# warnings and, for the runtime list, nothing else; the final image's tzdata is not in a stage-1 list).
+# apk.*.sha256 here and the EXP_APK_* constants in scripts/build-guacd-source-base. The files hold the stdout package
+# lines only: no apk-tools warnings (stderr is discarded) and no tzdata (the final image's tzdata layer is not in a stage-1 list).
 apk.runtime.file=pins/apk-runtime.txt
 apk.runtime.sha256=59c3fe631d6b0934e1539ace3f0b2b863579b5c40a6c3ff3e10e86cba3545aee
 apk.builder.file=pins/apk-builder.txt
