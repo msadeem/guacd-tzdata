@@ -1,0 +1,83 @@
+diff --git a/src/protocols/rdp/rdp.c b/src/protocols/rdp/rdp.c
+index 337237f8d6be0ea13cc826fedc4656a4f468c6d1..5d86485357bd190f6e0f70eeba2d8f8435526c77 100644
+--- a/src/protocols/rdp/rdp.c
++++ b/src/protocols/rdp/rdp.c
+@@ -495,6 +495,41 @@ static int guac_rdp_handle_events(guac_rdp_client* rdp_client) {
+ 
+ }
+ 
++/**
++ * The maximum time, in milliseconds, to wait for the connection owner to be
++ * assigned before giving up on exposing the emulated drive.
++ */
++#define GUAC_RDP_FS_EXPOSE_TIMEOUT 5000
++
++/**
++ * The delay, in milliseconds, between attempts to expose the emulated drive
++ * while the connection owner is not yet assigned.
++ */
++#define GUAC_RDP_FS_EXPOSE_RETRY 5
++
++/**
++ * Exposes the given emulated filesystem to the owner of the connection, as
++ * guac_rdp_fs_expose() does, but reports whether an owner was present.
++ *
++ * @param owner
++ *     The owner of the connection, or NULL if not yet assigned.
++ *
++ * @param data
++ *     The guac_rdp_fs to expose.
++ *
++ * @return
++ *     NULL if there was no owner (nothing was exposed), non-NULL otherwise.
++ */
++static void* guac_rdp_fs_expose_owner(guac_user* owner, void* data) {
++
++    if (owner == NULL)
++        return NULL;
++
++    guac_rdp_fs_expose(owner, data);
++    return data;
++
++}
++
+ /**
+  * Connects to an RDP server as described by the guac_rdp_settings structure
+  * associated with the given client, allocating and freeing all objects
+@@ -809,9 +844,33 @@ void* guac_rdp_client_thread(void* data) {
+                     settings->create_drive_path, settings->disable_download,
+                     settings->disable_upload);
+ 
+-        /* Expose filesystem to owner */
+-        guac_client_for_owner(client, guac_rdp_fs_expose,
+-                rdp_client->filesystem);
++        /* Expose filesystem to owner. The owner is assigned by libguac only
++         * after the join handler (which started this thread) has returned,
++         * so it may still be NULL here: retry for a bounded time instead of
++         * silently skipping the exposure (the filesystem instruction is sent
++         * only once) */
++        struct timespec expose_start, expose_now;
++        clock_gettime(CLOCK_MONOTONIC, &expose_start);
++        while (guac_client_for_owner(client, guac_rdp_fs_expose_owner,
++                    rdp_client->filesystem) == NULL) {
++
++            /* Bound the wait by elapsed monotonic time, not by the sum of
++             * the sleeps (which may overshoot) */
++            clock_gettime(CLOCK_MONOTONIC, &expose_now);
++            long expose_waited = (expose_now.tv_sec - expose_start.tv_sec) * 1000
++                    + (expose_now.tv_nsec - expose_start.tv_nsec) / 1000000;
++
++            if (expose_waited >= GUAC_RDP_FS_EXPOSE_TIMEOUT
++                    || client->state != GUAC_CLIENT_RUNNING) {
++                guac_client_log(client, GUAC_LOG_WARNING, "No owner became "
++                        "available within %ld ms. The drive was not exposed.",
++                        expose_waited);
++                break;
++            }
++
++            guac_timestamp_msleep(GUAC_RDP_FS_EXPOSE_RETRY);
++
++        }
+ 
+     }
+ 

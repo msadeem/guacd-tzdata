@@ -17,7 +17,7 @@
 #      only to the comparisons against upstream and the published image; PATCHED vs CONTROL is strict)
 #      CONTROL final vs the published final image pinned as published.final-ref in SOURCE-PINS
 #      (no difference) and PATCHED final vs it; the tzdata version of SOURCE-PINS is verified against it.
-#      PATCHED is 0001-0004. Patch 0004 (upstream b8e4a4df) shrinks guac_rwlock, which struct guac_client and
+#      PATCHED is 0001-0005. Patch 0004 (upstream b8e4a4df) shrinks guac_rwlock, which struct guac_client and
 #      struct guac_rdp_client embed by value, so every user of that header is recompiled. EVERY regular file
 #      of every image is content-hashed (ELF and non-ELF) and the same-run PATCHED comparisons use
 #      --expect-0004-abi-diff: content may differ ONLY at libguac.so.*, libguac-client-*.so.* (the plugins, the
@@ -39,7 +39,7 @@
 #      and compared with the first CONTROL under the same content rule with NO allowed set
 #      (--expect-content-identical). Any difference stops the run and is reported; nothing is excluded silently.
 #   3b. --proof-control (explicit, labelled): additionally builds variant patched3 = 0001-0003, the same
-#      pipeline with only 0004 missing, and proves that libguac.so differs between the 0001-0004 and the
+#      pipeline with 0004 and 0005 missing, and proves that libguac.so differs between the 0001-0005 and the
 #      0001-0003 build (base and final), the only differences being the allowed paths, and that patched3
 #      equals CONTROL in every regular file except libguac-client-rdp.so.* and libguac-client-rdp.a (--expect-rdp-client-only). It is the proof CONTROL for the 0004 test runs, never the product.
 #   4. export: docker save | gzip -n of all four images, SHA-256 and image IDs recorded
@@ -203,9 +203,9 @@ echo "ok: the published final image holds tzdata-$TZV"
   echo "-- PATCHED final vs CONTROL final (same rule)"
   python3 -I "$EQ" compare "$E/eq-control-final.json" "$E/eq-patched-final.json" --expect-rdp-client-diff --expect-0004-abi-diff
   if [[ $PROOF -eq 1 ]]; then
-    echo "-- PATCHED(0001-0004) base vs the 0001-0003 build (PROOF CONTROL patched3): libguac.so must differ, nothing else beyond the three allowed paths"
+    echo "-- PATCHED(0001-0005) base vs the 0001-0003 build (PROOF CONTROL patched3): libguac.so must differ, nothing else beyond the three allowed paths"
     python3 -I "$EQ" compare "$E/eq-patched3-base.json" "$E/eq-patched-base.json" --expect-0004-abi-diff
-    echo "-- PATCHED(0001-0004) final vs the 0001-0003 final"
+    echo "-- PATCHED(0001-0005) final vs the 0001-0003 final"
     python3 -I "$EQ" compare "$E/eq-patched3-final.json" "$E/eq-patched-final.json" --expect-0004-abi-diff
     echo "-- the 0001-0003 base and final vs CONTROL (every regular file strict; only libguac-client-rdp.so.* and libguac-client-rdp.a differ; this build has no 0004)"
     python3 -I "$EQ" compare "$E/eq-control-base.json" "$E/eq-patched3-base.json" --expect-rdp-client-diff --expect-rdp-client-only

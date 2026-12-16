@@ -16,11 +16,11 @@ also fixes two defects in guacd 1.6.0 that upstream has fixed only after the 1.6
   read-write lock created one key (GUACAMOLE-1998).
 
 The base is therefore not the upstream image but the same upstream Dockerfile, run at the 1.6.0 commit
-with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0004`
+with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0005`
 applied by a strict apply (no offset, no fuzz). The user, entrypoint and configuration are the upstream ones. When
 upstream ships a release with these fixes and a time-zone database, this image is no longer needed.
 
-The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004`. The base
+The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004+0005`. The base
 labels `guacd-tzdata.source.commit`, `.patches` and `.pins` record the upstream commit, the patch file hashes and the
 hash of `SOURCE-PINS`. The earlier upstream-plus-tzdata mode still exists in the scripts (labelled
 `upstream-tzdata`, patch set `none`); the workflows no longer use it.
@@ -31,7 +31,7 @@ Pinned, and checked by the build before an image is used (`SOURCE-PINS`, again a
 `scripts/build-guacd-source-base`; a mismatch stops the build):
 
 - the guacamole-server 1.6.0 commit and tree, the upstream Dockerfile and the files the patches touch (git blobs);
-- the four patch files (SHA-256) and the file contents after each patch;
+- the five patch files (SHA-256) and the file contents after each patch;
 - the commit of each library built from source (FreeRDP 2.11.7, libssh2, libtelnet, libvncclient, libwebsockets);
 - the Alpine 3.18 base image (index digest) and its first layer;
 - the complete Alpine package set of the build stage and of the runtime stage (`pins/apk-builder.txt`,
@@ -108,7 +108,7 @@ Tests:
 
     tests/guacd-image-gate-test.sh
 
-## Source-built guacd base (patches 0001-0004)
+## Source-built guacd base (patches 0001-0005)
 
 `SOURCE-PINS`, `patches/` and `scripts/build-guacd-source-base` build guacd 1.6.0 from source with upstream's own
 Dockerfile. The product variant `patched` applies, in order and with a strict apply (no offset, no fuzz):
@@ -119,6 +119,11 @@ Dockerfile. The product variant `patched` applies, in order and with a strict ap
    `src/libguac/guacamole/rwlock.h` only. It stops `guac_rwlock_init` from creating one thread-specific-data key per
    lock, so the guacd parent no longer runs out of keys with the number of live connections. No other upstream change is
    included (not ae18aaa5, which only touches Coverity annotations) and nothing is upgraded.
+3. `0005` local (not upstream), `src/protocols/rdp/rdp.c` only: upstream 1.6.0 `guac_client_add_user` runs the join
+   handler (which starts the RDP thread) before it assigns the connection owner, so the thread's one-shot
+   `guac_client_for_owner(..., guac_rdp_fs_expose, ...)` often saw no owner and the `filesystem` instruction was never sent.
+   `0005` retries the exposure (5 ms steps, at most 5 s, stops early if the client is no longer running) until an owner
+   is present, and logs at debug level if none appeared. libguac owner semantics are unchanged.
 
 Pins: each patch has its file SHA-256 and the rdp.c blob after it; the after-apply blobs of `rwlock.c` and `rwlock.h` are
 pinned in `SOURCE-PINS` and again as constants of the build script. The build refuses a missing or altered `0004`.
@@ -130,8 +135,8 @@ Every user of the changed header is therefore recompiled: `libguac.so`, the `lib
 0004, not a broader change. Never mix this image's `libguac.so` with plugins or binaries from another build (no SONAME
 bump); the stage-1 source build satisfies that.
 
-Variants: `patched` (0001-0004, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
-is the same-pipeline proof CONTROL for 0004 (only 0004 differs). It is selected explicitly
+Variants: `patched` (0001-0005, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
+is the same-pipeline proof CONTROL for 0004 (it also lacks 0005, which touches only `libguac-client-rdp`, already in the allowed set). It is selected explicitly
 (`scripts/build-guacd-source-base patched3`, or `scripts/isolated-host-build-runbook <run-dir> --proof-control`), is labelled
 `patched3` in its tag, record and archives, and is never the product.
 
