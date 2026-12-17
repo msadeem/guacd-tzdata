@@ -7,7 +7,7 @@
 #
 # Two modes, chosen by scripts/build-guacd-image:
 #   source mode (the published one): BASE is the local stage-1 image built from source with
-#     patches 0001-0005 by scripts/build-guacd-source-base; TZDATA_VERSION comes from SOURCE-PINS.
+#     patches 0001-0006 by scripts/build-guacd-source-base; TZDATA_VERSION comes from SOURCE-PINS.
 #   upstream mode (GUACD_SOURCE_BASE_ID unset): BASE is the pinned upstream image of the BASE
 #     file; TZDATA_VERSION is probed from the package index with the probe stage below.
 # Remove this repository's image when upstream ships a time-zone database.

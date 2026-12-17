@@ -1,0 +1,101 @@
+diff --git a/src/common-ssh/ssh.c b/src/common-ssh/ssh.c
+index 37bd9d7022f4140cacac5a178d07d352c432e5dc..911b510cd6f08370770667addfa2192bec94a1e7 100644
+--- a/src/common-ssh/ssh.c
++++ b/src/common-ssh/ssh.c
+@@ -412,6 +412,70 @@ static int guac_common_ssh_authenticate(guac_common_ssh_session* common_session)
+ 
+ }
+ 
++/**
++ * Returns the libssh2 host key method preference list that restricts the SSH
++ * handshake to the key type of the given known_hosts-style line, or NULL if
++ * the key type cannot be determined or is not one of the supported types, in
++ * which case the libssh2 defaults must be left untouched. The first
++ * whitespace-delimited token of the line that names a supported key type is
++ * used, so both "<type> <base64>" and "<host> <type> <base64>" are accepted.
++ *
++ * @param host_key
++ *     The known_hosts-style host key line provided by the user, which may be
++ *     NULL or empty.
++ *
++ * @return
++ *     A statically-allocated, comma-separated list of libssh2 host key
++ *     algorithm names, or NULL if no preference should be set.
++ */
++static const char* guac_common_ssh_hostkey_prefs(const char* host_key) {
++
++    static const struct {
++        const char* type;
++        const char* prefs;
++    } types[] = {
++        { "ssh-ed25519",         "ssh-ed25519" },
++        { "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp256" },
++        { "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp384" },
++        { "ecdsa-sha2-nistp521", "ecdsa-sha2-nistp521" },
++        { "ssh-rsa",             "rsa-sha2-512,rsa-sha2-256,ssh-rsa" }
++    };
++
++    if (host_key == NULL)
++        return NULL;
++
++    const char* token = host_key;
++    while (*token != '\0') {
++
++        /* Skip whitespace between tokens */
++        while (*token == ' ' || *token == '\t')
++            token++;
++
++        /* Find the end of this token */
++        const char* end = token;
++        while (*end != '\0' && *end != ' ' && *end != '\t'
++                && *end != '\r' && *end != '\n')
++            end++;
++
++        /* A line break ends the entry */
++        if (end == token)
++            break;
++
++        size_t length = end - token;
++        for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
++            if (strlen(types[i].type) == length
++                    && strncmp(token, types[i].type, length) == 0)
++                return types[i].prefs;
++        }
++
++        token = end;
++
++    }
++
++    return NULL;
++
++}
++
+ guac_common_ssh_session* guac_common_ssh_create_session(guac_client* client,
+         const char* hostname, const char* port, guac_common_ssh_user* user,
+         int timeout, int keepalive, const char* host_key,
+@@ -450,6 +514,25 @@ guac_common_ssh_session* guac_common_ssh_create_session(guac_client* client,
+         libssh2_session_method_pref(session, LIBSSH2_METHOD_CRYPT_SC, FIPS_COMPLIANT_CIPHERS);
+     }
+ 
++    /*
++     * If a host key was provided, offer only its key type during the
++     * handshake, so that the key negotiated (and checked below) is of the
++     * type that was provided even if the server offers several. Failure to
++     * set the preference is not fatal: the host key check below still
++     * refuses any key that does not match.
++     */
++    const char* hostkey_prefs = guac_common_ssh_hostkey_prefs(host_key);
++    if (hostkey_prefs != NULL) {
++        if (libssh2_session_method_pref(session, LIBSSH2_METHOD_HOSTKEY,
++                    hostkey_prefs))
++            guac_client_log(client, GUAC_LOG_WARNING, "Unable to restrict "
++                    "the SSH host key algorithms to \"%s\"; the host key "
++                    "check still applies.", hostkey_prefs);
++        else
++            guac_client_log(client, GUAC_LOG_DEBUG, "SSH host key "
++                    "algorithms restricted to \"%s\".", hostkey_prefs);
++    }
++
+     /* Perform handshake */
+     if (libssh2_session_handshake(session, fd)) {
+         guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_ERROR,
