@@ -205,7 +205,7 @@ for ln in pins_txt.splitlines():
         pins[k] = v
 for k in ("guacamole-server.commit", "guacamole-server.tree", "guacamole-server.rdp-c-blob", "guacamole-server.dockerfile-blob",
           "patched.rdp-c-blob", "control.rdp-c-blob", "guacamole-server.rwlock-c-blob", "guacamole-server.rwlock-h-blob",
-          "patched.rwlock-c-blob", "patched.rwlock-h-blob", "guacamole-server.ssh-c-blob", "patched.ssh-c-blob") + tuple("with.%s.commit" % n for n in ("freerdp", "libssh2", "libtelnet", "libvncclient", "libwebsockets")):
+          "patched.rwlock-c-blob", "patched.rwlock-h-blob", "guacamole-server.ssh-c-blob", "patched.ssh-c-blob", "patched.vnc-client-c-blob", "patched.vnc-clipboard-c-blob", "patched.vnc-display-c-blob", "patched.vnc-display-h-blob", "patched.vnc-input-c-blob", "patched.vnc-user-c-blob", "patched.vnc-vnc-c-blob", "patched.vnc-vnc-h-blob") + tuple("with.%s.commit" % n for n in ("freerdp", "libssh2", "libtelnet", "libvncclient", "libwebsockets")):
     if not re.match(r"^[0-9a-f]{40}$", pins.get(k, "")):
         err("SOURCE-PINS %s is not a 40-hex value" % k)
 for k in ("alpine.index-digest", "alpine.amd64-manifest", "alpine.first-layer-diff-id"):

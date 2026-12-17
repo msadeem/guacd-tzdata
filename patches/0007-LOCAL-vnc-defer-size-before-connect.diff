@@ -1,0 +1,331 @@
+diff --git a/src/protocols/vnc/client.c b/src/protocols/vnc/client.c
+index 5573d2776c49fc0cc3efba14f3e89bb273adf07d..4c2d360f10525aeb68b41fcee080969d9764868f 100644
+--- a/src/protocols/vnc/client.c
++++ b/src/protocols/vnc/client.c
+@@ -114,6 +114,7 @@ int guac_client_init(guac_client* client) {
+ 
+     /* Initialize the message lock. */
+     pthread_mutex_init(&(vnc_client->message_lock), NULL);
++    pthread_mutex_init(&(vnc_client->input_lock), NULL);
+ 
+     /* Init clipboard */
+     vnc_client->clipboard = guac_common_clipboard_alloc();
+@@ -137,13 +138,15 @@ int guac_vnc_client_free_handler(guac_client* client) {
+     if (vnc_client->display != NULL)
+         guac_display_stop(vnc_client->display);
+ 
++    /* Wait for the client thread to finish, whether or not it got as far as
++     * publishing rfb_client */
++    if (vnc_client->client_thread_started)
++        pthread_join(vnc_client->client_thread, NULL);
++
+     /* Clean up VNC client*/
+     rfbClient* rfb_client = vnc_client->rfb_client;
+     if (rfb_client != NULL) {
+ 
+-        /* Wait for client thread to finish */
+-        pthread_join(vnc_client->client_thread, NULL);
+-
+         /* Free memory that may not be free'd by libvncclient's
+          * rfbClientCleanup() prior to libvncclient 0.9.12 */
+ 
+@@ -220,6 +223,7 @@ int guac_vnc_client_free_handler(guac_client* client) {
+ 
+     /* Clean up the message lock. */
+     pthread_mutex_destroy(&(vnc_client->message_lock));
++    pthread_mutex_destroy(&(vnc_client->input_lock));
+ 
+     /* Free generic data struct */
+     guac_mem_free(client->data);
+diff --git a/src/protocols/vnc/clipboard.c b/src/protocols/vnc/clipboard.c
+index 319ca95f66288493d3f453a33ebfd366c58ad635..35ca5ad4bace98545c77778f22bde9cb7050febc 100644
+--- a/src/protocols/vnc/clipboard.c
++++ b/src/protocols/vnc/clipboard.c
+@@ -101,7 +101,7 @@ int guac_vnc_clipboard_blob_handler(guac_user* user, guac_stream* stream,
+ int guac_vnc_clipboard_end_handler(guac_user* user, guac_stream* stream) {
+ 
+     guac_vnc_client* vnc_client = (guac_vnc_client*) user->client->data;
+-    rfbClient* rfb_client = vnc_client->rfb_client;
++    rfbClient* rfb_client = __atomic_load_n(&vnc_client->rfb_client, __ATOMIC_SEQ_CST);
+ 
+     char output_data[GUAC_COMMON_CLIPBOARD_MAX_LENGTH];
+ 
+diff --git a/src/protocols/vnc/display.c b/src/protocols/vnc/display.c
+index ecb0a775230e095a613a5107818658e644bd1109..3a58b31da587de05551277b27573f09bd469afd9 100644
+--- a/src/protocols/vnc/display.c
++++ b/src/protocols/vnc/display.c
+@@ -267,10 +267,21 @@ void* guac_vnc_display_set_owner_size(guac_user* owner, void* data) {
+ 
+ void guac_vnc_display_set_size(rfbClient* client, int requested_width, int requested_height) {
+ 
+-    /* Get the VNC client */
+     guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
+     guac_vnc_client* vnc_client = (guac_vnc_client*) gc->data;
+ 
++    /* Acquire the lock for sending messages to server. */
++    pthread_mutex_lock(&(vnc_client->message_lock));
++    guac_vnc_display_set_size_locked(client, requested_width, requested_height);
++    pthread_mutex_unlock(&(vnc_client->message_lock));
++
++}
++
++void guac_vnc_display_set_size_locked(rfbClient* client, int requested_width, int requested_height) {
++
++    /* Get the guac_client */
++    guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
++
+     guac_rect resize = {
+         .left = 0,
+         .top = 0,
+@@ -290,19 +301,13 @@ void guac_vnc_display_set_size(rfbClient* client, int requested_width, int reque
+         return;
+     }
+ 
+-    /* Acquire the lock for sending messages to server. */
+-    pthread_mutex_lock(&(vnc_client->message_lock));
+-
+-    /* Send the display size update. */
++    /* Send the display size update (message_lock is held by the caller). */
+     guac_client_log(gc, GUAC_LOG_TRACE, "Setting VNC display size.");
+     if (guac_vnc_send_desktop_size(client, width, height))
+         guac_client_log(gc, GUAC_LOG_TRACE, "Successfully sent desktop size message.");
+ 
+     else
+         guac_client_log(gc, GUAC_LOG_TRACE, "Failed to send desktop size message.");
+-    
+-    /* Release the lock. */
+-    pthread_mutex_unlock(&(vnc_client->message_lock));
+ 
+ }
+ #endif // LIBVNC_HAS_RESIZE_SUPPORT
+diff --git a/src/protocols/vnc/display.h b/src/protocols/vnc/display.h
+index cd7d27b258b856c24fdaaec102326fa38f08ac2c..cd5cd1091135a194716f5cabfee2066c73d2d0ec 100644
+--- a/src/protocols/vnc/display.h
++++ b/src/protocols/vnc/display.h
+@@ -118,6 +118,12 @@ void* guac_vnc_display_set_owner_size(guac_user* owner, void* data);
+  */
+ void guac_vnc_display_set_size(rfbClient* client, int requested_width, int requested_height);
+ 
++/**
++ * Identical to guac_vnc_display_set_size(), but the caller must already hold
++ * the message_lock of the guac_vnc_client.
++ */
++void guac_vnc_display_set_size_locked(rfbClient* client, int requested_width, int requested_height);
++
+ /**
+  * Sets the pixel format to request of the VNC server. The request will be made
+  * during the connection handshake with the VNC server using the values
+diff --git a/src/protocols/vnc/input.c b/src/protocols/vnc/input.c
+index 5c4700b7db09b54cd9b0549be9188b16dd4a8757..d6394a41cb3c3488d4e0f933ea67568bd24ee735 100644
+--- a/src/protocols/vnc/input.c
++++ b/src/protocols/vnc/input.c
+@@ -31,18 +31,26 @@ int guac_vnc_user_mouse_handler(guac_user* user, int x, int y, int mask) {
+ 
+     guac_client* client = user->client;
+     guac_vnc_client* vnc_client = (guac_vnc_client*) client->data;
+-    rfbClient* rfb_client = vnc_client->rfb_client;
++    rfbClient* rfb_client = __atomic_load_n(&vnc_client->rfb_client, __ATOMIC_SEQ_CST);
+ 
+-    /* Store current mouse location/state */
+-    guac_display_render_thread_notify_user_moved_mouse(vnc_client->render_thread, user, x, y, mask);
++    /* Nothing below can be used until the VNC connection is ready: the render
++     * thread and recording exist only once rfb_client has been published */
++    if (rfb_client == NULL)
++        return 0;
++
++    /* Store current mouse location/state (the render thread is destroyed
++     * when the connection ends) */
++    pthread_mutex_lock(&(vnc_client->input_lock));
++    if (vnc_client->render_thread != NULL)
++        guac_display_render_thread_notify_user_moved_mouse(vnc_client->render_thread, user, x, y, mask);
++    pthread_mutex_unlock(&(vnc_client->input_lock));
+ 
+     /* Report mouse position within recording */
+     if (vnc_client->recording != NULL)
+         guac_recording_report_mouse(vnc_client->recording, x, y, mask);
+ 
+-    /* Send VNC event only if finished connecting */
+-    if (rfb_client != NULL)
+-        SendPointerEvent(rfb_client, x, y, mask);
++    /* Send VNC event */
++    SendPointerEvent(rfb_client, x, y, mask);
+ 
+     return 0;
+ }
+@@ -50,16 +58,19 @@ int guac_vnc_user_mouse_handler(guac_user* user, int x, int y, int mask) {
+ int guac_vnc_user_key_handler(guac_user* user, int keysym, int pressed) {
+ 
+     guac_vnc_client* vnc_client = (guac_vnc_client*) user->client->data;
+-    rfbClient* rfb_client = vnc_client->rfb_client;
++    rfbClient* rfb_client = __atomic_load_n(&vnc_client->rfb_client, __ATOMIC_SEQ_CST);
++
++    /* Nothing below can be used until the VNC connection is ready */
++    if (rfb_client == NULL)
++        return 0;
+ 
+     /* Report key state within recording */
+     if (vnc_client->recording != NULL)
+         guac_recording_report_key(vnc_client->recording,
+                 keysym, pressed);
+ 
+-    /* Send VNC event only if finished connecting */
+-    if (rfb_client != NULL)
+-        SendKeyEvent(rfb_client, keysym, pressed);
++    /* Send VNC event */
++    SendKeyEvent(rfb_client, keysym, pressed);
+ 
+     return 0;
+ }
+@@ -72,8 +83,34 @@ int guac_vnc_user_size_handler(guac_user* user, int width, int height) {
+     /* Get the Guacamole VNC client */
+     guac_vnc_client* vnc_client = (guac_vnc_client*) user->client->data;
+ 
+-    /* Send display update */
+-    guac_vnc_display_set_size(vnc_client->rfb_client, width, height);
++    /* Remember the requested size first. While the connection is not ready
++     * (rfb_client still NULL) it is applied by the connection thread with the
++     * initial size; rfb_client cannot be dereferenced before that. The store
++     * precedes the load, and the connection thread publishes rfb_client before
++     * it takes the size, so a request is never lost. */
++    __atomic_store_n(&vnc_client->pending_size,
++            ((uint64_t) (uint32_t) width << 32) | (uint64_t) (uint32_t) height, __ATOMIC_SEQ_CST);
++
++    rfbClient* rfb_client = __atomic_load_n(&vnc_client->rfb_client, __ATOMIC_SEQ_CST);
++    if (rfb_client == NULL) {
++        guac_user_log(user, GUAC_LOG_DEBUG, "VNC connection not ready; "
++                "deferring the display size request.");
++        return 0;
++    }
++
++    /* Take and send the newest stored size under the message lock, so that
++     * a stale size never overtakes a newer one and none is sent twice. Until
++     * the connection thread has sent the initial size it keeps the stored size
++     * and sends it after the owner's handshake size (rfb_initial_resize is
++     * read and written only under message_lock) */
++    pthread_mutex_lock(&(vnc_client->message_lock));
++    if (vnc_client->rfb_initial_resize) {
++        uint64_t pending = __atomic_exchange_n(&vnc_client->pending_size, 0, __ATOMIC_SEQ_CST);
++        if (pending != 0)
++            guac_vnc_display_set_size_locked(rfb_client, (int) (int32_t) (uint32_t) (pending >> 32),
++                    (int) (int32_t) (uint32_t) pending);
++    }
++    pthread_mutex_unlock(&(vnc_client->message_lock));
+ 
+     return 0;
+ 
+diff --git a/src/protocols/vnc/user.c b/src/protocols/vnc/user.c
+index 8605f0714e6e618495609dd2f1f33bf3a452cf81..10c6ef9f033905928f627c4c56c1dc48ae63531a 100644
+--- a/src/protocols/vnc/user.c
++++ b/src/protocols/vnc/user.c
+@@ -70,6 +70,8 @@ int guac_vnc_user_join_handler(guac_user* user, int argc, char** argv) {
+             return 1;
+         }
+ 
++        vnc_client->client_thread_started = true;
++
+     }
+ 
+     /* Only handle events if not read-only */
+diff --git a/src/protocols/vnc/vnc.c b/src/protocols/vnc/vnc.c
+index 8f5fa9129f1ea34ccc4ee30093e8650ecb46b560..ed4008bf9b8061a05dfc6ec6b6fb25586418dd72 100644
+--- a/src/protocols/vnc/vnc.c
++++ b/src/protocols/vnc/vnc.c
+@@ -332,7 +332,17 @@ static rfbBool guac_vnc_handle_messages(guac_client* client) {
+             guac_client_log(client, GUAC_LOG_DEBUG,
+                     "Sending initial screen size to VNC server.");
+             guac_client_for_owner(client, guac_vnc_display_set_owner_size, rfb_client);
++
++            /* A size requested by a user (possibly before the connection was
++             * ready) supersedes the owner's handshake size; take and send it
++             * under the message lock like the size handler does */
++            pthread_mutex_lock(&(vnc_client->message_lock));
++            uint64_t pending = __atomic_exchange_n(&vnc_client->pending_size, 0, __ATOMIC_SEQ_CST);
++            if (pending != 0)
++                guac_vnc_display_set_size_locked(rfb_client, (int) (int32_t) (uint32_t) (pending >> 32),
++                        (int) (int32_t) (uint32_t) pending);
+             vnc_client->rfb_initial_resize = true;
++            pthread_mutex_unlock(&(vnc_client->message_lock));
+         }
+     }
+ #endif // LIBVNC_HAS_RESIZE_SUPPORT
+@@ -574,8 +584,8 @@ void* guac_vnc_client_thread(void* data) {
+         pthread_mutex_unlock(&(vnc_client->message_lock));
+     }
+ 
+-    /* Set remaining client data */
+-    vnc_client->rfb_client = rfb_client;
++    /* rfb_client is published (and so user input enabled) only once the
++     * recording, display and render thread below exist */
+ 
+     /* Set up screen recording, if requested */
+     if (settings->recording_path != NULL) {
+@@ -624,6 +634,9 @@ void* guac_vnc_client_thread(void* data) {
+ 
+     vnc_client->render_thread = guac_display_render_thread_create(vnc_client->display);
+ 
++    /* Everything user input handlers use now exists: publish the client */
++    __atomic_store_n(&vnc_client->rfb_client, rfb_client, __ATOMIC_SEQ_CST);
++
+     /* Handle messages from VNC server while client is running */
+     while (client->state == GUAC_CLIENT_RUNNING) {
+ 
+@@ -649,9 +662,12 @@ void* guac_vnc_client_thread(void* data) {
+ 
+     }
+ 
+-    /* Stop render loop */
++    /* Stop render loop (input handlers use the render thread only while
++     * holding input_lock and seeing it non-NULL) */
++    pthread_mutex_lock(&(vnc_client->input_lock));
+     guac_display_render_thread_destroy(vnc_client->render_thread);
+     vnc_client->render_thread = NULL;
++    pthread_mutex_unlock(&(vnc_client->input_lock));
+ 
+     /* Kill client and finish connection */
+     guac_client_stop(client);
+diff --git a/src/protocols/vnc/vnc.h b/src/protocols/vnc/vnc.h
+index dbe857c4203e5f3c15253394c1ac4e58272c784e..1cd543be187502d0b232ee864e6ca5cd26d54f6d 100644
+--- a/src/protocols/vnc/vnc.h
++++ b/src/protocols/vnc/vnc.h
+@@ -62,6 +62,12 @@ typedef struct guac_vnc_client {
+      */
+     pthread_t client_thread;
+ 
++    /**
++     * Whether client_thread was successfully started (so it must be joined
++     * when the client is freed, whether or not rfb_client was published).
++     */
++    bool client_thread_started;
++
+ #ifdef ENABLE_VNC_TLS_LOCKING
+     /**
+      * The TLS mutex lock for the client.
+@@ -74,6 +80,12 @@ typedef struct guac_vnc_client {
+      */
+     pthread_mutex_t message_lock;
+ 
++    /**
++     * Lock protecting use of render_thread by user input handlers against its
++     * destruction when the connection ends.
++     */
++    pthread_mutex_t input_lock;
++
+     /**
+      * The underlying VNC client.
+      */
+@@ -175,6 +187,15 @@ typedef struct guac_vnc_client {
+      * Whether or not the client has sent it's starting size to the server.
+      */
+     bool rfb_initial_resize;
++
++    /**
++     * The display size most recently requested by a user, packed as
++     * ((width << 32) | height), or 0 if there is none or it was already sent.
++     * Taken and sent under message_lock by the size handler (once rfb_client
++     * is set) and by the connection thread with the initial size. Accessed
++     * only with the __atomic builtins.
++     */
++    uint64_t pending_size;
+ #endif
+ 
+ } guac_vnc_client;

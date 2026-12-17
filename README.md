@@ -16,11 +16,11 @@ also fixes two defects in guacd 1.6.0 that upstream has fixed only after the 1.6
   read-write lock created one key (GUACAMOLE-1998).
 
 The base is therefore not the upstream image but the same upstream Dockerfile, run at the 1.6.0 commit
-with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0006`
+with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0007`
 applied by a strict apply (no offset, no fuzz). The user, entrypoint and configuration are the upstream ones. When
 upstream ships a release with these fixes and a time-zone database, this image is no longer needed.
 
-The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004+0005+0006`. The base
+The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004+0005+0006+0007`. The base
 labels `guacd-tzdata.source.commit`, `.patches` and `.pins` record the upstream commit, the patch file hashes and the
 hash of `SOURCE-PINS`. The earlier upstream-plus-tzdata mode still exists in the scripts (labelled
 `upstream-tzdata`, patch set `none`); the workflows no longer use it.
@@ -31,7 +31,7 @@ Pinned, and checked by the build before an image is used (`SOURCE-PINS`, again a
 `scripts/build-guacd-source-base`; a mismatch stops the build):
 
 - the guacamole-server 1.6.0 commit and tree, the upstream Dockerfile and the files the patches touch (git blobs);
-- the six patch files (SHA-256) and the file contents after each patch;
+- the seven patch files (SHA-256) and the file contents after each patch;
 - the commit of each library built from source (FreeRDP 2.11.7, libssh2, libtelnet, libvncclient, libwebsockets);
 - the Alpine 3.18 base image (index digest) and its first layer;
 - the complete Alpine package set of the build stage and of the runtime stage (`pins/apk-builder.txt`,
@@ -112,7 +112,7 @@ Tests:
     tests/guacd-image-gate-test.sh
     tests/hostkey-pref-test.sh      # patch 0006: Docker, an OpenSSH server offering ed25519, ecdsa and rsa host keys
 
-## Source-built guacd base (patches 0001-0006)
+## Source-built guacd base (patches 0001-0007)
 
 `SOURCE-PINS`, `patches/` and `scripts/build-guacd-source-base` build guacd 1.6.0 from source with upstream's own
 Dockerfile. The product variant `patched` applies, in order and with a strict apply (no offset, no fuzz):
@@ -138,9 +138,19 @@ Dockerfile. The product variant `patched` applies, in order and with a strict ap
    `common-ssh` is compiled into the ssh plugin and also into the rdp and vnc plugins (their SFTP `sftp-host-key`), so all
    three plugins change. The post-handshake host key check is unchanged (a key that does not match is still refused), and nothing changes when
    no host key is supplied.
+5. `0007` local (not upstream), `src/protocols/vnc` only (`client.c`, `clipboard.c`, `display.c`, `display.h`, `input.c`, `user.c`, `vnc.c`,
+   `vnc.h`): in guacd 1.6.0 (and upstream main) a `size` or mouse instruction that arrives right after the join runs while
+   `vnc_client->rfb_client` (and the render thread) is still NULL, because they are set only once the VNC thread has
+   connected. `guac_vnc_user_size_handler` passed the NULL client to `rfbClientGetClientData` and the mouse handler used
+   the NULL render thread; the forked guacd child died with a segfault (roughly one session start in six to twelve with
+   the web client; backlog item 56, not a libvncclient defect). `0007` makes the handlers return while `rfb_client` is
+   NULL, stores the requested size (atomically) and sends the newest stored size once, under `message_lock`, from the
+   connection thread with the initial size or from the handler once connected; publishes `rfb_client` only after the
+   recording, display and render thread exist; and destroys the render thread under a new `input_lock` that the mouse
+   handler also takes, so input at disconnect cannot use it after free; a user size arriving before the initial size is kept for the connection thread and sent after the owner's handshake size; and the free handler joins the client thread whenever it was started (also when `rfb_client` was never published).
 
 Pins: each patch has its file SHA-256 and the rdp.c blob after it; the after-apply blobs of `rwlock.c` and `rwlock.h` are
-pinned in `SOURCE-PINS` and again as constants of the build script, as are the `ssh.c` blobs before and after `0006` (0006
+pinned in `SOURCE-PINS` and again as constants of the build script, as are the `ssh.c` blobs before and after `0006` and the patched blobs of the seven vnc files of `0007` (0006
 changes no rdp.c, so its pinned rdp.c blob is the one after 0005). The build refuses a missing or altered `0004` or `0006`.
 
 Because `struct guac_client` and `struct guac_rdp_client` embed `guac_rwlock` by value, shrinking it moves later fields.
@@ -150,8 +160,8 @@ Every user of the changed header is therefore recompiled: `libguac.so`, the `lib
 0004, not a broader change. Never mix this image's `libguac.so` with plugins or binaries from another build (no SONAME
 bump); the stage-1 source build satisfies that.
 
-Variants: `patched` (0001-0006, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
-is the same-pipeline proof CONTROL for 0004 (it also lacks 0005, which touches only `libguac-client-rdp`, and 0006, which touches only `src/common-ssh` (compiled into the ssh, rdp and vnc plugins); the plugin `.so` files are already in the allowed set). It is selected explicitly
+Variants: `patched` (0001-0007, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
+is the same-pipeline proof CONTROL for 0004 (it also lacks 0005, which touches only `libguac-client-rdp`, 0006, which touches only `src/common-ssh` (compiled into the ssh, rdp and vnc plugins), and 0007, which touches only `src/protocols/vnc`; the plugin `.so` files are already in the allowed set). It is selected explicitly
 (`scripts/build-guacd-source-base patched3`, or `scripts/isolated-host-build-runbook <run-dir> --proof-control`), is labelled
 `patched3` in its tag, record and archives, and is never the product.
 

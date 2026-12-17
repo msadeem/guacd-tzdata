@@ -16,8 +16,8 @@ guacamole-server.rwlock-c-blob=1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b
 guacamole-server.rwlock-h-blob=88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0
 guacamole-server.ssh-c-blob=37bd9d7022f4140cacac5a178d07d352c432e5dc
 
-# Ordered patch list for variant "patched" = 0001-0006 (variant "control" applies none; variant "patched3" = 0001-0003 is the
-# same-pipeline proof CONTROL for 0004 (it also lacks 0005 and 0006) and is never the product).
+# Ordered patch list for variant "patched" = 0001-0007 (variant "control" applies none; variant "patched3" = 0001-0003 is the
+# same-pipeline proof CONTROL for 0004 (it also lacks 0005, 0006 and 0007) and is never the product).
 # "after" is the git blob of src/protocols/rdp/rdp.c once the file has been applied.
 patch.1.file=patches/0001-GUACAMOLE-2221-loop-exit-only.diff
 patch.1.sha256=bbcd039e589da81b4a49e16ddd9977c4e7781a07a2288e214e6f1639bd7cd3fb
@@ -43,12 +43,24 @@ patch.6.file=patches/0006-LOCAL-hostkey-method-pref.diff
 patch.6.sha256=b1a3fb17168e596bc7c013f4d6b18abc1d50cdd35c25599f20a0c765ceda6da1
 patch.6.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77
 patch.6.provenance=ours, not upstream: src/common-ssh/ssh.c only (compiled into the ssh, rdp and vnc plugins); when a host key is supplied, guac_common_ssh_create_session restricts libssh2's host key method preference (LIBSSH2_METHOD_HOSTKEY) to the key type of that line before the handshake (ed25519, ecdsa-sha2-nistp256/384/521, ssh-rsa as rsa-sha2-512,rsa-sha2-256,ssh-rsa; any other type or a parse failure leaves the defaults), so the negotiated type is the type provided; the post-handshake host key check is unchanged
+patch.7.file=patches/0007-LOCAL-vnc-defer-size-before-connect.diff
+patch.7.sha256=836acfdbee4b192f27fd0752eda7ffc0651401e57dfe5ced0c3f8bbf70f84d68
+patch.7.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77
+patch.7.provenance=ours, not upstream: src/protocols/vnc only (client.c, clipboard.c, display.c, display.h, input.c, user.c, vnc.c, vnc.h); a size or mouse event that reaches the VNC handlers before the connection is ready no longer dereferences the NULL rfb_client or render thread (it crashed the guacd child); the size is remembered and sent once with the initial size; rfb_client is published after the render thread exists; the render thread is destroyed under input_lock; the free handler joins the client thread whenever it was started
 # patch.N.after-blob is the blob of src/protocols/rdp/rdp.c after patch N (0004 does not touch rdp.c, so it stays
 # 337237f8; 0005 changes rdp.c only, so patched3 = 0001-0003 ends at 337237f8 and patched ends at 5d864853; 0006 changes src/common-ssh/ssh.c only, so its after-blob stays the rdp.c blob and ssh.c is pinned separately below). The two rwlock blobs below are the blobs of src/libguac/rwlock.c and
-# src/libguac/guacamole/rwlock.h once 0001-0006 are applied (variants control and patched3 keep the pristine blobs above).
+# src/libguac/guacamole/rwlock.h once 0001-0007 are applied (variants control and patched3 keep the pristine blobs above).
 patched.rwlock-c-blob=925a2c14837954a54f33a87189b2913723a8177b
 patched.rwlock-h-blob=90a4546d231d66a1a19ed32c54a1f5229599630d
 patched.ssh-c-blob=911b510cd6f08370770667addfa2192bec94a1e7
+patched.vnc-client-c-blob=4c2d360f10525aeb68b41fcee080969d9764868f
+patched.vnc-clipboard-c-blob=35ca5ad4bace98545c77778f22bde9cb7050febc
+patched.vnc-display-c-blob=3a58b31da587de05551277b27573f09bd469afd9
+patched.vnc-display-h-blob=cd5cd1091135a194716f5cabfee2066c73d2d0ec
+patched.vnc-input-c-blob=d6394a41cb3c3488d4e0f933ea67568bd24ee735
+patched.vnc-user-c-blob=10c6ef9f033905928f627c4c56c1dc48ae63531a
+patched.vnc-vnc-c-blob=ed4008bf9b8061a05dfc6ec6b6fb25586418dd72
+patched.vnc-vnc-h-blob=1cd543be187502d0b232ee864e6ca5cd26d54f6d
 patched.rdp-c-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77
 patched.rdp-c-sha256=dc3875787960979ae6e7ccb3639c4a2fd42172b70de5b24d309f2989a8749ddb
 control.rdp-c-blob=aad1763b855b18c099a5aefe08d165e998f38bee
