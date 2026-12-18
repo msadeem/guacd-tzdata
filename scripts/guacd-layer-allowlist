@@ -25,6 +25,9 @@ zoneinfo usr/share/zoneinfo
 
 bookkeeping lib/apk/db/installed
 bookkeeping lib/apk/db/scripts.tar
+# apk-tools 3 (Alpine 3.25): the scripts archive is gzip-compressed and the transaction is logged
+bookkeeping lib/apk/db/scripts.tar.gz
+bookkeeping var/log/apk.log
 bookkeeping lib/apk/db/triggers
 bookkeeping etc/apk/world
 # apk's lock file: the base ships it empty; the classic overlay2 store copies it into the

@@ -288,8 +288,8 @@ mutant label-mode-missing Dockerfile ' \
       guacd-tzdata.mode="${MODE}"' '' "label keys must be exactly"
 mutant label-patch-set-missing Dockerfile ' \
       guacd-tzdata.patch-set="${PATCH_SET}"' '' "label keys must be exactly"
-mutant pins-apk-hash SOURCE-PINS "apk.runtime.sha256=59c3fe63" "apk.runtime.sha256=69c3fe63" "pins/apk-runtime.txt does not hash to SOURCE-PINS apk.runtime.sha256"
-mutant apk-file-altered pins/apk-builder.txt "alpine-baselayout-3.4.3-r1" "alpine-baselayout-3.4.3-r2" "pins/apk-builder.txt does not hash to SOURCE-PINS apk.builder.sha256"
+mutant pins-apk-hash SOURCE-PINS "apk.runtime.sha256=6657bd3f" "apk.runtime.sha256=7657bd3f" "pins/apk-runtime.txt does not hash to SOURCE-PINS apk.runtime.sha256"
+mutant apk-file-altered pins/apk-builder.txt "acl-libs-2.3.2-r1" "acl-libs-2.3.2-r2" "pins/apk-builder.txt does not hash to SOURCE-PINS apk.builder.sha256"
 mutant no-pipefail "$PUB" "defaults:
   run:
     shell: bash
@@ -338,7 +338,7 @@ mutant build-script-digest scripts/build-guacd-image 'set -euo pipefail' "set -e
 mutant new-script-digest scripts/build-guacd-source-base 'set -euo pipefail' "set -euo pipefail
 # sha256:$(printf 'c%.0s' $(seq 64))" "scripts/build-guacd-source-base carries a literal digest"
 mutant pins-bad-commit SOURCE-PINS "guacamole-server.commit=1f664e08feae6e7d15d8146b78acab2e6fb470ae" "guacamole-server.commit=1f664e08" "SOURCE-PINS guacamole-server.commit is not a 40-hex value"
-mutant pins-bad-digest SOURCE-PINS "alpine.index-digest=sha256:de0eb0b3" "alpine.index-digest=sha256:de0e" "SOURCE-PINS alpine.index-digest is not sha256:<64 hex>"
+mutant pins-bad-digest SOURCE-PINS "alpine.index-digest=sha256:deacde40" "alpine.index-digest=sha256:de0e" "SOURCE-PINS alpine.index-digest is not sha256:<64 hex>"
 mutant pins-bad-patch-file SOURCE-PINS "patch.2.file=patches/0002-GUACAMOLE-2255.diff" "patch.2.file=0002.diff" "SOURCE-PINS patch.2.file is not patches/<NNNN>-<name>.diff"
 mutant pins-patch-gap SOURCE-PINS "patch.2.file=" "patch.9.file=" "SOURCE-PINS has patch keys beyond a gap-free list"
 mutant pins-duplicate-key SOURCE-PINS "platform=linux/amd64" "platform=linux/amd64
@@ -517,16 +517,16 @@ open(f, "w").write("\n".join(l for l in s.split("\n") if not l.startswith("patch
 PY
 expect_fail "(S1) variant patched with an empty patch list fails" "SOURCE-PINS lists 0 patches, the script expects 7" "$D/scripts/build-guacd-source-base" patched --no-build
 for kv in "guacamole-server.rdp-c-sha256=39242358|guacamole-server.rdp-c-sha256=49242358" "guacamole-server.dockerfile-sha256=85789ea9|guacamole-server.dockerfile-sha256=95789ea9" \
-          "patched.rdp-c-sha256=dc387578|patched.rdp-c-sha256=b39a11a9" "alpine.first-layer-diff-id=sha256:f44f2860|alpine.first-layer-diff-id=sha256:e44f2860" \
+          "patched.rdp-c-sha256=dc387578|patched.rdp-c-sha256=b39a11a9" "alpine.first-layer-diff-id=sha256:192ef72f|alpine.first-layer-diff-id=sha256:f92ef72f" \
           "guacamole-server.rwlock-c-blob=1ed71766|guacamole-server.rwlock-c-blob=2ed71766" "guacamole-server.rwlock-h-blob=88d0029e|guacamole-server.rwlock-h-blob=98d0029e" \
           "patched.rwlock-c-blob=925a2c14|patched.rwlock-c-blob=825a2c14" "patched.rwlock-h-blob=90a4546d|patched.rwlock-h-blob=80a4546d" \
           "guacamole-server.ssh-c-blob=37bd9d70|guacamole-server.ssh-c-blob=47bd9d70" "patched.ssh-c-blob=911b510c|patched.ssh-c-blob=a11b510c" \
           "patched.vnc-input-c-blob=d6394a41|patched.vnc-input-c-blob=a6394a41" "patch.6.sha256=b1a3fb17|patch.6.sha256=c1a3fb17" "patch.7.sha256=836acfdb|patch.7.sha256=f36acfdb" "patch.6.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77|patch.6.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c78" \
           "patch.4.sha256=321e50bb|patch.4.sha256=421e50bb" "patch.4.after-blob=337237f8d6be0ea13cc826fedc4656a4f468c6d1|patch.4.after-blob=337237f9d6be0ea13cc826fedc4656a4f468c6d1" \
           "patch.4.file=patches/0004-GUACAMOLE-1998.diff|patch.4.file=patches/0004-OTHER.diff" \
-          "alpine.index-digest=sha256:de0eb0b3|alpine.index-digest=sha256:ee0eb0b3" "with.freerdp.commit=7f6cc93c|with.freerdp.commit=8f6cc93c" \
-          "with.libwebsockets.commit=ab9df9cf|with.libwebsockets.commit=bb9df9cf" "apk.runtime.sha256=59c3fe63|apk.runtime.sha256=69c3fe63" \
-          "apk.builder.sha256=65fe575b|apk.builder.sha256=75fe575b"; do
+          "alpine.index-digest=sha256:deacde40|alpine.index-digest=sha256:edeacde4" "with.freerdp.commit=7f6cc93c|with.freerdp.commit=8f6cc93c" \
+          "with.libwebsockets.commit=ab9df9cf|with.libwebsockets.commit=bb9df9cf" "apk.runtime.sha256=6657bd3f|apk.runtime.sha256=7657bd3f" \
+          "apk.builder.sha256=403d3098|apk.builder.sha256=7403d309"; do
   D="$WORK/sbx"; mkcopy "$D"; pinsedit "$D" "${kv%%|*}" "${kv##*|}"
   want_key="${kv%%=*}"; [[ "$want_key" == patch.4.* ]] && want_key="SOURCE-PINS ${want_key}" || want_key="SOURCE-PINS ${want_key}"
   expect_fail "(S1/M-6) SOURCE-PINS ${kv%%=*} that disagrees with the script constant fails" "$want_key is" "$D/scripts/build-guacd-source-base" control --no-build
@@ -716,7 +716,7 @@ src_build() { # src_build <inspect-file|none> <record dir> [driver] -> runs buil
 }
 out="$(src_build inspect-ok.json "$SM/rec" 2>&1)"; rc=$?
 if [[ $rc -eq 0 && "$out" == *"ok: source base (patched) base-name=$TAGP"* && "$(cat "$SM/log")" == *"--build-arg BASE=$TAGP"* \
-   && "$(cat "$SM/log")" == *"--build-arg TZDATA_VERSION=2025b-r0"* && "$(cat "$SM/log")" == *"--builder default"* \
+   && "$(cat "$SM/log")" == *"--build-arg TZDATA_VERSION=2026f-r0"* && "$(cat "$SM/log")" == *"--builder default"* \
    && "$(cat "$SM/log")" != *"docker pull"* && "$(cat "$SM/log")" != *"--target probe"* && "$(cat "$SM/log")" == *"BASE_DIGEST=$SID"* ]]; then
   ok "(S2) source mode builds on the recorded local ID: no pull, no probe, tzdata from SOURCE-PINS"
 else bad "(S2) source mode happy path" "rc=$rc $out $(cat "$SM/log")"; fi
@@ -825,7 +825,7 @@ sed '/^ca-certificates-20261020-r0$/d' "$AP/same.txt" > "$AP/missing.txt"
 expect_fail "(C-1) a missing package fails" "< ca-certificates-20261020-r0" apkchk runtime "$AP/missing.txt" "$ROOT/pins/apk-runtime.txt" "$RT_SHA"
 sed 's/^ca-certificates-20261020-r0$/ca-certificates-20270101-r0/' "$AP/same.txt" > "$AP/bump.txt"
 expect_fail "(C-1) a re-versioned runtime package fails" "the runtime apk package list differs from the pinned list" apkchk runtime "$AP/bump.txt" "$ROOT/pins/apk-runtime.txt" "$RT_SHA"
-sed 's/^busybox-1\.36\.1-r[0-9]*$/busybox-1.36.1-r99/' "$ROOT/pins/apk-builder.txt" > "$AP/b-bump.txt"
+sed 's/^busybox-1\.38\.0-r[0-9]*$/busybox-1.38.0-r99/' "$ROOT/pins/apk-builder.txt" > "$AP/b-bump.txt"
 cmp -s "$AP/b-bump.txt" "$ROOT/pins/apk-builder.txt" && bad "(C-1) test setup: busybox is not in the builder list" || :
 expect_fail "(C-1) a re-versioned builder package fails" "the builder apk package list differs from the pinned list" apkchk builder "$AP/b-bump.txt" "$ROOT/pins/apk-builder.txt" "$BD_SHA"
 cp "$ROOT/pins/apk-runtime.txt" "$AP/pinned-altered.txt"; echo "x-1-r0" >> "$AP/pinned-altered.txt"

@@ -29,12 +29,13 @@ EXP_COMMIT=1f664e08feae6e7d15d8146b78acab2e6fb470ae
 EXP_TREE=2d7ad5663f6cd1980c41e6bb6d35bf062bc94456
 EXP_RDP_BLOB=aad1763b855b18c099a5aefe08d165e998f38bee
 EXP_DOCKERFILE_BLOB=8ec9f4b69bf8da23003efd2d3427080ac15f5302
+EXP_DOCKERFILE_MOVED_SHA256=f52582664cbbdbe7c997cab8459b4bb3f20ff5892de82a482397eaf0a52b34b2
 EXP_RDP_SHA256=392423580bd8594a96b03f09f2e556828a2b7c8ef31bafae1849ffa2eb3272d0
 EXP_DOCKERFILE_SHA256=85789ea976d9b7a8f040e305faf3c76bfaddda3bbb32e4086a3627cfcc20a105
 # patched3 = 0001-0003 (the proof control for 0004); patched = 0001-0007 (0005 changes rdp.c only; 0006 changes common-ssh/ssh.c only; 0007 changes protocols/vnc only)
 EXP_PATCHED3_RDP_SHA256=49aedc4bb7952496db7bbb2a2561f01fc6b8ace770e86a4de1508245c054bf7b
 EXP_PATCHED_RDP_SHA256=dc3875787960979ae6e7ccb3639c4a2fd42172b70de5b24d309f2989a8749ddb
-EXP_ALPINE_FIRST_LAYER=f44f286046d9443b2aeb895c0e1f4e688698247427bca4d15112c8e3432a803e
+EXP_ALPINE_FIRST_LAYER=192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3
 EXP_PATCH_FILES=(patches/0001-GUACAMOLE-2221-loop-exit-only.diff patches/0002-GUACAMOLE-2255.diff patches/0003-LOCAL-keep-disconnect-mapping.diff patches/0004-GUACAMOLE-1998.diff patches/0005-LOCAL-wait-for-owner-before-drive-expose.diff patches/0006-LOCAL-hostkey-method-pref.diff patches/0007-LOCAL-vnc-defer-size-before-connect.diff)
 EXP_PATCH_SHA256=(bbcd039e589da81b4a49e16ddd9977c4e7781a07a2288e214e6f1639bd7cd3fb ad6a64495d54d808dd63e1f360c750e469d29e60a317da80a90822f3d26bee59 5e7dc3c9f7a6807f058ba08ccbfda600a6b3f7ee143cfb5b5d48f3374fbb055d 321e50bbf31af8d383dce0b1301f28dcf9fdf080515088c2d39abd5e2c13285b 56412d8c6cd1524a67d78cb172e0dab0570bfec4926b54c33f5649b019a063de b1a3fb17168e596bc7c013f4d6b18abc1d50cdd35c25599f20a0c765ceda6da1 836acfdbee4b192f27fd0752eda7ffc0651401e57dfe5ced0c3f8bbf70f84d68)
 EXP_PATCH_AFTER=(75b4593f9e0154d46f3e28fe700c34e9abf37c75 f0741580c604a923c5d3131d8e82068a2bc6fa7b 337237f8d6be0ea13cc826fedc4656a4f468c6d1 337237f8d6be0ea13cc826fedc4656a4f468c6d1 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77)
@@ -54,16 +55,35 @@ EXP_PATCHED_FINAL_BLOB=5d86485357bd190f6e0f70eeba2d8f8435526c77
 EXP_CONTROL_FINAL_BLOB=aad1763b855b18c099a5aefe08d165e998f38bee
 # the pinned apk package lists (pins/apk-runtime.txt: `apk info -v` of the stage-1 image; pins/apk-builder.txt: of
 # the builder stage), SHA-256 of the files; SOURCE-PINS holds the same values
-EXP_APK_RUNTIME_SHA256=59c3fe631d6b0934e1539ace3f0b2b863579b5c40a6c3ff3e10e86cba3545aee
-EXP_APK_BUILDER_SHA256=65fe575bdb155ca8eba273638c952faf6a004a8c506b3a8db6c0edad9fbb8658
+EXP_APK_RUNTIME_SHA256=6657bd3f604e5c8b315c7df150a7fa2a692b18cdede90ee3e602e2166cff4aee
+EXP_APK_BUILDER_SHA256=403d3098904ca47e04aa5c742e5007cf88975015a1adea63adb320291b7ef444
 EXP_WITH_FREERDP=7f6cc93c21d7f0faad6daacca06f494f29ce882c
 EXP_WITH_LIBSSH2=a312b43325e3383c865a87bb1d26cb52e3292641
 EXP_WITH_LIBTELNET=c979e8a9d23cfec82dec81be82c3c8f9139fa04a
 EXP_WITH_LIBVNCCLIENT=9b54b1ec32731bd23158ca014dc18014db4194c3
 EXP_WITH_LIBWEBSOCKETS=ab9df9cfc39de7a49967f18387b6b76310947442
-EXP_ALPINE_INDEX=de0eb0b3f2a47ba1eb89389859a9bd88b28e82f5826b6969ad604979713c2d4f
+EXP_ALPINE_INDEX=deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 fail() { echo "FAIL: $1" >&2; return 1; }
+
+# apply_base_move <Dockerfile>: swap the openssl1.1-compat-dev builder package for openssl-dev (FreeRDP 2.11.7,
+# libssh2 and libwebsockets build against OpenSSL 3) and drop webkit2gtk-dev (nothing built here uses it; the
+# package is gone from Alpine 3.25), and set CMAKE_POLICY_VERSION_MINIMUM=3.5 (CMake 4 refuses the old cmake_minimum_required of libvncserver 0.9.15) and CC with three -Wno-error flags (GCC 14+ makes FreeRDP 2.11.7's old pointer-type and declaration warnings errors; warnings only, no code change). Each pattern must match exactly once and the result must be the pinned one.
+apply_base_move() {
+  local f="$1"
+  [[ "$(grep -c -E '^        openssl1\.1-compat-dev         \\$' "$f")" == 1 && "$(grep -c -E '^        webkit2gtk-dev$' "$f")" == 1 ]] \
+    || { fail "the Dockerfile does not hold the two builder package lines exactly once; cannot move the base"; return 1; }
+  python3 -I - "$f" <<'PY' || return 1
+import sys
+f = sys.argv[1]
+t = open(f).read()
+t = t.replace("        openssl1.1-compat-dev         \\\n", "        openssl-dev                   \\\n", 1)
+t = t.replace("        util-linux-dev                \\\n        webkit2gtk-dev\n", "        util-linux-dev\n", 1)
+t = t.replace("\n# Copy generic, automatic build script\n", "\nENV CMAKE_POLICY_VERSION_MINIMUM=3.5\nENV CC=\"gcc -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion\"\n\n# Copy generic, automatic build script\n", 1)
+open(f, "w").write(t)
+PY
+  [[ "$(sha256_file "$f")" == "$EXP_DOCKERFILE_MOVED_SHA256" ]] || { fail "the moved Dockerfile SHA-256 is not $EXP_DOCKERFILE_MOVED_SHA256"; return 1; }
+}
 
 # inject_noise_nonce <Dockerfile>: noise variant ONLY. Declares ARG GUACD_NOISE_NONCE and consumes it in a no-op RUN
 # directly before the guacamole-server build step, so a new nonce value misses the cache from that step on (the
@@ -225,6 +245,10 @@ main() {
   apply_chain "$tree" "$ROOT" "$variant" "$n" "${args[@]+"${args[@]}"}" || return 1
   ctxmodes="$(context_modes "$src" "$EXP_COMMIT" "$tree" check)" || { echo "$ctxmodes" >&2; return 1; }
   echo "$ctxmodes"
+  # Base move (Alpine 3.18 -> 3.25): the pristine 1.6.0 Dockerfile installs two builder packages that no supported
+  # Alpine release has any more (openssl1.1-compat-dev, webkit2gtk-dev). apply_base_move changes exactly those two
+  # lines; the result must hash to EXP_DOCKERFILE_MOVED_SHA256. Every variant gets it, the control included.
+  apply_base_move "$tree/Dockerfile" || return 1
   if [[ -n "${GUACD_NOISE_REBUILD:-}" ]]; then
     inject_noise_nonce "$tree/Dockerfile" || return 1
     echo "noise-context: injected GUACD_NOISE_NONCE before the guacamole-server build step (Dockerfile blob $(git hash-object "$tree/Dockerfile"))"
@@ -262,7 +286,7 @@ main() {
   check_buildx_driver_text "$binspect" || return 1
 
   local alpine
-  alpine="3.18@$(pins_get "$PINS" alpine.index-digest)" || return 1
+  alpine="3.25@$(pins_get "$PINS" alpine.index-digest)" || return 1
   local bargs=(--build-arg "ALPINE_BASE_IMAGE=$alpine"
     --build-arg "WITH_FREERDP=$(pins_get "$PINS" with.freerdp.commit)"
     --build-arg "WITH_LIBSSH2=$(pins_get "$PINS" with.libssh2.commit)"
@@ -289,7 +313,7 @@ main() {
     || { fail "cannot list the packages of $tag"; return 1; }
   check_apk_list runtime "$rec_dir/runtime-apk-info-$variant.txt" "$ROOT/$(pins_get "$PINS" apk.runtime.file)" "$(pins_get "$PINS" apk.runtime.sha256)" || return 1
 
-  # builder stage record: apk info -v and the SHA-256 of the 3.18 index files used
+  # builder stage record: apk info -v and the SHA-256 of the 3.25 index files used
   out_dir="$rec_dir/$variant_dir"; mkdir -p "$out_dir"
   docker buildx build --builder default --platform "$platform" --provenance=false --sbom=false --load --target builder \
     "${bargs[@]}" -t "local-source-builder:$pinsha" "$tree" >/dev/null || { fail "cannot build the builder stage for the record"; return 1; }
@@ -316,7 +340,7 @@ main() {
     echo "build_jobs=${BUILD_JOBS:-auto}"
     echo "platform=$platform"
     echo "context_modes_sha256=${ctxmodes##*sha256=}"
-    echo "apkindex_note=apkindex-sha256.txt and builder-apk-info.txt are read from a second build of the builder stage right after stage 1; the Alpine 3.18 index is NOT frozen (it still changes), so the package lists are pinned (pins/apk-*.txt, checked above) and the index hash is only recorded"
+    echo "apkindex_note=apkindex-sha256.txt and builder-apk-info.txt are read from a second build of the builder stage right after stage 1; the Alpine 3.25 index is NOT frozen (it still changes), so the package lists are pinned (pins/apk-*.txt, checked above) and the index hash is only recorded"
   } > "$rec"
   echo "built $tag ($id); record $rec"
 }

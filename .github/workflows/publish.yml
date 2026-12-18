@@ -19,7 +19,7 @@ jobs:
   # The only job that can write: it builds, gates, pushes and attests. It uses the
   # daemon's built-in builder (driver: docker), so no builder image is pulled or started,
   # and it runs no scanner. It does download: stage 1 clones the pinned source and library
-  # commits from GitHub and installs the pinned apk package set from the Alpine 3.18 mirrors
+  # commits from GitHub and installs the pinned apk package set from the Alpine 3.25 mirrors
   # inside the build containers; the build containers get no runner token or credential.
   # The image is the source-built patched guacd (README, SOURCE-PINS): stage 1 builds the
   # base from source, the final build adds tzdata.
@@ -74,7 +74,7 @@ jobs:
       # Source mode: stage 1 builds guacd 1.6.0 from source with patches 0001-0007 (upstream's own
       # Dockerfile). Pinned and checked against constants of the script: the source commit and tree, the
       # patch files, the library commits, the Alpine image digest and the apk package lists (pins/).
-      # It needs network access to github.com and the Alpine 3.18 mirrors.
+      # It needs network access to github.com and the Alpine 3.25 mirrors.
       - name: Stage 1 source base (patched)
         run: |
           export GUACD_SOURCE_RECORD_DIR="$RUNNER_TEMP/source-record"

@@ -33,14 +33,14 @@ Pinned, and checked by the build before an image is used (`SOURCE-PINS`, again a
 - the guacamole-server 1.6.0 commit and tree, the upstream Dockerfile and the files the patches touch (git blobs);
 - the seven patch files (SHA-256) and the file contents after each patch;
 - the commit of each library built from source (FreeRDP 2.11.7, libssh2, libtelnet, libvncclient, libwebsockets);
-- the Alpine 3.18 base image (index digest) and its first layer;
+- the Alpine 3.25 base image (index digest) and its first layer;
 - the complete Alpine package set of the build stage and of the runtime stage (`pins/apk-builder.txt`,
   `pins/apk-runtime.txt`; raw `apk info -v` output, sorted in the C locale): any added, removed or re-versioned
   package fails the build. Regenerate them only on purpose, with the commands in `SOURCE-PINS`, and update the
   SHA-256 values there and in the build script;
 - the tzdata version of the final layer, and the actions of the workflows (full commit SHAs).
 
-Verified, not reproduced: the Alpine 3.18 package index is still served and still changes (it already replaced one
+Verified, not reproduced: the Alpine 3.25 package index is still served and still changes (it already replaced one
 package), so the package lists above are a tripwire: when the mirror serves other versions the build fails and the lists
 must be re-qualified and re-pinned; the build never silently takes the new ones. Every publish is a fresh rebuild, not a
 copy of an earlier build: FreeRDP embeds `__DATE__`/`__TIME__`, so two builds of the same inputs differ in
@@ -67,7 +67,7 @@ qualified build.
 - `tests/guacd-image-gate-test.sh`: the gate's tests (hand-made layers and configs,
   plus a few real-image cases).
 - `tests/hostkey-pref-test.sh`, `tests/hostkey/`: behavioural test of patch 0006 against libssh2 and a real OpenSSH server
-  (negotiated key type and host key check with and without the preference). Limit: it runs against the libssh2 of Alpine 3.18
+  (negotiated key type and host key check with and without the preference). Limit: it runs against the libssh2 of Alpine 3.25
   (1.11.0 (Alpine) vs pinned 1.11.1; the test requires 1.11 or newer), not the exact libssh2 commit pinned in `SOURCE-PINS` that the image build uses.
 - `scripts/check-public-hygiene`, `scripts/deny-patterns`: a scan for content that
   must not appear in a public repository.

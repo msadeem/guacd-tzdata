@@ -4,7 +4,7 @@
 #
 #   tests/hostkey-pref-test.sh
 #
-# Needs Docker and network access to the Alpine 3.18 mirrors. In a throw-away alpine:3.18 container
+# Needs Docker and network access to the Alpine 3.25 mirrors. In a throw-away alpine:3.25 container
 # (pinned by the digest of SOURCE-PINS) it starts an OpenSSH server that offers ed25519, ecdsa-nistp256/384/521
 # and rsa host keys (plus a second server on port 2222 without an ed25519 host key, for the "type not offered" case),
 # compiles tests/hostkey/hostkey-harness.c against libssh2 together with the
@@ -76,7 +76,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   if [[ "${HOSTKEY_TEST_REQUIRE_DOCKER:-}" == 1 ]]; then bad "(0006) Docker is required (HOSTKEY_TEST_REQUIRE_DOCKER=1) but not available"; echo "RESULT: $pass passed, $fail failed"; exit 1; fi
   echo "SKIP: no Docker, the server cases are not run (set HOSTKEY_TEST_REQUIRE_DOCKER=1 to fail instead)"; echo "RESULT: $pass passed, $fail failed, server cases skipped"; [[ $fail -eq 0 ]]; exit
 fi
-ALPINE="alpine:3.18@$(sed -n 's/^alpine.index-digest=//p' "$ROOT/SOURCE-PINS")"
+ALPINE="alpine:3.25@$(sed -n 's/^alpine.index-digest=//p' "$ROOT/SOURCE-PINS")"
 cat > "$WORK/run-in-container.sh" <<'SH'
 set -u
 # built, not spelled out: the public-hygiene scan rejects dotted-quad literals

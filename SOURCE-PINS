@@ -65,12 +65,15 @@ patched.rdp-c-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77
 patched.rdp-c-sha256=dc3875787960979ae6e7ccb3639c4a2fd42172b70de5b24d309f2989a8749ddb
 control.rdp-c-blob=aad1763b855b18c099a5aefe08d165e998f38bee
 
-# Alpine 3.18 image whose rootfs diff-ID equals the first layer of the upstream guacd
-# image pinned in BASE (checked against the registry on 2026-12-04): the multi-arch
-# index digest, and its linux/amd64 manifest.
-alpine.index-digest=sha256:de0eb0b3f2a47ba1eb89389859a9bd88b28e82f5826b6969ad604979713c2d4f
-alpine.amd64-manifest=sha256:fd032399cd767f310a1d1274e81cab9f0fd8a49b3589eba2c3420228cd45b6a7
-alpine.first-layer-diff-id=sha256:f44f286046d9443b2aeb895c0e1f4e688698247427bca4d15112c8e3432a803e
+# Alpine 3.25 base image (security base move, 2026-12-18; the previous Alpine 3.18 is end of life and its
+# glib, freetype, brotli, tiff, libpng and cups-libs carried Critical/High CVEs with no fix): the multi-arch
+# index digest, its linux/amd64 manifest and the diff-ID of its first layer. The first layer no longer equals the
+# first layer of the upstream guacd image in BASE, so the runbook's comparisons against BASE and the published
+# image (scripts/guacd-base-equivalence) are expected to differ in the base files and package versions.
+# The build also applies scripts/build-guacd-source-base apply_base_move to the pristine Dockerfile (pinned there).
+alpine.index-digest=sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+alpine.amd64-manifest=sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1
+alpine.first-layer-diff-id=sha256:192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3
 
 # Library pins: the tag whose version is installed in the upstream image (read from
 # its /opt/guacamole/lib file names and pkg-config files) and the commit it resolves to
@@ -92,13 +95,13 @@ with.libwebsockets.commit=ab9df9cfc39de7a49967f18387b6b76310947442
 published.final-ref=ghcr.io/msadeem/guacd-tzdata@sha256:0b177e32c00124e524af19e1b4b819922f06a3b2f7febb03e9ad90d5d6181106
 
 # The ONE accepted dependency difference against the upstream base and the published final
-# image (owner ruling 2026-12-04): Alpine 3.18 now serves only the newer ca-certificates
+# image (owner ruling 2026-12-04): Alpine 3.25 now serves only the newer ca-certificates
 # package (the old .apk is gone). Format: <package>:<old version>-><new version>. Used only by
 # scripts/guacd-base-equivalence --allow-pins, and only against those two references.
 allow.diff.apk=ca-certificates:20241121-r1->20261020-r0
 
 # Pinned package sets: `apk info -v` (C-locale sorted) of the stage-1 image and of its builder stage, from the
-# qualified build. Stage 1 refuses any difference (scripts/build-guacd-source-base, check_apk_list). The Alpine 3.18
+# qualified build. Stage 1 refuses any difference (scripts/build-guacd-source-base, check_apk_list). The Alpine 3.25
 # index is not frozen (it already replaced ca-certificates, see allow.diff.apk), so a drifted package fails the build
 # instead of being published.
 # Regenerate (only when the lists are deliberately re-qualified): in the stage-1 image,
@@ -107,10 +110,10 @@ allow.diff.apk=ca-certificates:20241121-r1->20261020-r0
 # apk.*.sha256 here and the EXP_APK_* constants in scripts/build-guacd-source-base. The files hold the stdout package
 # lines only: no apk-tools warnings (stderr is discarded) and no tzdata (the final image's tzdata layer is not in a stage-1 list).
 apk.runtime.file=pins/apk-runtime.txt
-apk.runtime.sha256=59c3fe631d6b0934e1539ace3f0b2b863579b5c40a6c3ff3e10e86cba3545aee
+apk.runtime.sha256=6657bd3f604e5c8b315c7df150a7fa2a692b18cdede90ee3e602e2166cff4aee
 apk.builder.file=pins/apk-builder.txt
-apk.builder.sha256=65fe575bdb155ca8eba273638c952faf6a004a8c506b3a8db6c0edad9fbb8658
+apk.builder.sha256=403d3098904ca47e04aa5c742e5007cf88975015a1adea63adb320291b7ef444
 
 platform=linux/amd64
-# tzdata of the published image (label guacd-tzdata.tzdata-version of that image)
-tzdata.version=2025b-r0
+# tzdata of the Alpine 3.25 package index at the time of the base move (label guacd-tzdata.tzdata-version of the image)
+tzdata.version=2026f-r0

@@ -29,7 +29,7 @@ jobs:
           driver: docker
       - name: Tests
         run: tests/guacd-image-gate-test.sh
-      # Patch 0006: a throw-away alpine:3.18 container (pinned digest) with an OpenSSH server offering ed25519, ecdsa and rsa
+      # Patch 0006: a throw-away alpine:3.25 container (pinned digest) with an OpenSSH server offering ed25519, ecdsa and rsa
       # host keys and a second one on port 2222 without an ed25519 key (the "type not offered" case); checks the negotiated key type and the host key check with and without the preference (needs the Alpine mirrors).
       - name: Host key preference test (patch 0006)
         env:
@@ -69,7 +69,7 @@ jobs:
       # Source mode: stage 1 builds guacd 1.6.0 from source with patches 0001-0007 (upstream's own
       # Dockerfile). Pinned and checked against constants of the script: the source commit and tree, the
       # patch files, the library commits, the Alpine image digest and the apk package lists (pins/).
-      # It needs network access to github.com and the Alpine 3.18 mirrors.
+      # It needs network access to github.com and the Alpine 3.25 mirrors.
       - name: Stage 1 source base (patched)
         run: |
           export GUACD_SOURCE_RECORD_DIR="$RUNNER_TEMP/source-record"
