@@ -68,7 +68,7 @@ qualified build.
   plus a few real-image cases).
 - `tests/hostkey-pref-test.sh`, `tests/hostkey/`: behavioural test of patch 0006 against libssh2 and a real OpenSSH server
   (negotiated key type and host key check with and without the preference). Limit: it runs against the libssh2 of Alpine 3.25
-  (1.11.0 (Alpine) vs pinned 1.11.1; the test requires 1.11 or newer), not the exact libssh2 commit pinned in `SOURCE-PINS` that the image build uses.
+  (1.11.1 (Alpine 3.25) vs pinned 1.11.1; the test requires 1.11 or newer), not the exact libssh2 commit pinned in `SOURCE-PINS` that the image build uses.
 - `scripts/check-public-hygiene`, `scripts/deny-patterns`: a scan for content that
   must not appear in a public repository.
 - `.github/workflows/ci.yml`: tests, then the same source-mode build and gate as the publish workflow. It never pushes.
@@ -203,6 +203,14 @@ branch:
 
 It never pushes and never publishes (publishing is a separate owner approval). It writes archives, SHA-256 values and
 image IDs under the run directory (`RESULT.txt`). Use `--dry-checks` first to run only the static checks.
+
+## Release notes
+
+- Base moved from Alpine 3.18 (end of life) to Alpine 3.25. FreeRDP, libssh2 and libwebsockets are now built against
+  OpenSSL 3 instead of the 1.1 compatibility package. Consequence: OpenSSL 3 refuses TLS 1.0 and 1.1 at FreeRDP's default
+  security level, so Windows hosts that only offer TLS 1.0/1.1 (for example an unpatched Windows 7 or Server 2008 R2) can no
+  longer connect over TLS or NLA. Hosts with TLS 1.2 are unaffected. NLA's MD4 needs the OpenSSL legacy provider, which the
+  image ships (`/usr/lib/ossl-modules/legacy.so`).
 
 ## Support
 

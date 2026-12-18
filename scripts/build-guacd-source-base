@@ -29,7 +29,7 @@ EXP_COMMIT=1f664e08feae6e7d15d8146b78acab2e6fb470ae
 EXP_TREE=2d7ad5663f6cd1980c41e6bb6d35bf062bc94456
 EXP_RDP_BLOB=aad1763b855b18c099a5aefe08d165e998f38bee
 EXP_DOCKERFILE_BLOB=8ec9f4b69bf8da23003efd2d3427080ac15f5302
-EXP_DOCKERFILE_MOVED_SHA256=f52582664cbbdbe7c997cab8459b4bb3f20ff5892de82a482397eaf0a52b34b2
+EXP_DOCKERFILE_MOVED_SHA256=84c36bcb0220ec300e0cb26a2690e567d73cf60786f3a57bffac7ed6a7b7b6d2
 EXP_RDP_SHA256=392423580bd8594a96b03f09f2e556828a2b7c8ef31bafae1849ffa2eb3272d0
 EXP_DOCKERFILE_SHA256=85789ea976d9b7a8f040e305faf3c76bfaddda3bbb32e4086a3627cfcc20a105
 # patched3 = 0001-0003 (the proof control for 0004); patched = 0001-0007 (0005 changes rdp.c only; 0006 changes common-ssh/ssh.c only; 0007 changes protocols/vnc only)
@@ -66,9 +66,13 @@ EXP_ALPINE_INDEX=deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2
 
 fail() { echo "FAIL: $1" >&2; return 1; }
 
-# apply_base_move <Dockerfile>: swap the openssl1.1-compat-dev builder package for openssl-dev (FreeRDP 2.11.7,
-# libssh2 and libwebsockets build against OpenSSL 3) and drop webkit2gtk-dev (nothing built here uses it; the
-# package is gone from Alpine 3.25), and set CMAKE_POLICY_VERSION_MINIMUM=3.5 (CMake 4 refuses the old cmake_minimum_required of libvncserver 0.9.15) and CC with three -Wno-error flags (GCC 14+ makes FreeRDP 2.11.7's old pointer-type and declaration warnings errors; warnings only, no code change). Each pattern must match exactly once and the result must be the pinned one.
+# apply_base_move <Dockerfile>: four edits to the pristine 1.6.0 Dockerfile, each pattern matched exactly once, the result
+# pinned by EXP_DOCKERFILE_MOVED_SHA256: (1) openssl1.1-compat-dev -> openssl-dev (FreeRDP 2.11.7, libssh2 and libwebsockets
+# build against OpenSSL 3); (2) webkit2gtk-dev dropped (nothing built here uses it; gone from Alpine 3.25); (3) ENV
+# CMAKE_POLICY_VERSION_MINIMUM=3.5 in the builder stage (global to every CMake stage; CMake 4 refuses the old
+# cmake_minimum_required of libvncserver 0.9.15); (4) ENV CC with three -Wno-error flags in the FREERDP stage ONLY (GCC 14+
+# makes FreeRDP 2.11.7's old pointer-type and declaration warnings errors). guacd, its plugins and patches 0001-0007 are
+# built with plain gcc, so those diagnostics stay errors there.
 apply_base_move() {
   local f="$1"
   [[ "$(grep -c -E '^        openssl1\.1-compat-dev         \\$' "$f")" == 1 && "$(grep -c -E '^        webkit2gtk-dev$' "$f")" == 1 ]] \
@@ -79,7 +83,8 @@ f = sys.argv[1]
 t = open(f).read()
 t = t.replace("        openssl1.1-compat-dev         \\\n", "        openssl-dev                   \\\n", 1)
 t = t.replace("        util-linux-dev                \\\n        webkit2gtk-dev\n", "        util-linux-dev\n", 1)
-t = t.replace("\n# Copy generic, automatic build script\n", "\nENV CMAKE_POLICY_VERSION_MINIMUM=3.5\nENV CC=\"gcc -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion\"\n\n# Copy generic, automatic build script\n", 1)
+t = t.replace("\n# Copy generic, automatic build script\n", "\nENV CMAKE_POLICY_VERSION_MINIMUM=3.5\n\n# Copy generic, automatic build script\n", 1)
+t = t.replace('RUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "FREERDP" \\\n', 'ENV CC="gcc -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion"\nRUN ${BUILD_DIR}/src/guacd-docker/bin/autobuild.sh "FREERDP" \\\n', 1)
 open(f, "w").write(t)
 PY
   [[ "$(sha256_file "$f")" == "$EXP_DOCKERFILE_MOVED_SHA256" ]] || { fail "the moved Dockerfile SHA-256 is not $EXP_DOCKERFILE_MOVED_SHA256"; return 1; }
@@ -246,8 +251,8 @@ main() {
   ctxmodes="$(context_modes "$src" "$EXP_COMMIT" "$tree" check)" || { echo "$ctxmodes" >&2; return 1; }
   echo "$ctxmodes"
   # Base move (Alpine 3.18 -> 3.25): the pristine 1.6.0 Dockerfile installs two builder packages that no supported
-  # Alpine release has any more (openssl1.1-compat-dev, webkit2gtk-dev). apply_base_move changes exactly those two
-  # lines; the result must hash to EXP_DOCKERFILE_MOVED_SHA256. Every variant gets it, the control included.
+  # Alpine release has any more (openssl1.1-compat-dev, webkit2gtk-dev). apply_base_move makes four edits (see it: two
+  # package lines, a CMake policy ENV, a FreeRDP-stage-only CC ENV); the result must hash to EXP_DOCKERFILE_MOVED_SHA256. Every variant gets it, the control included.
   apply_base_move "$tree/Dockerfile" || return 1
   if [[ -n "${GUACD_NOISE_REBUILD:-}" ]]; then
     inject_noise_nonce "$tree/Dockerfile" || return 1

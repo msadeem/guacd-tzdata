@@ -492,6 +492,10 @@ D="$WORK/sb2"; mkcopy "$D"; pinsedit "$D" "patch.3.after-blob=337237f8" "patch.3
 expect_fail "(S1) a wrong 'after' blob in SOURCE-PINS fails" "SOURCE-PINS patch.3.after-blob is 337237f9" "$D/scripts/build-guacd-source-base" patched --no-build
 D="$WORK/sb3"; mkcopy "$D"; pinsedit "$D" "guacamole-server.commit=1f664e08" "guacamole-server.commit=2f664e08"
 expect_fail "(S1) a SOURCE-PINS entry that disagrees with a script constant fails" "SOURCE-PINS guacamole-server.commit is 2f664e08" "$D/scripts/build-guacd-source-base" control --no-build
+D="$WORK/sbm"; mkcopy "$D"; sed -i.bak 's/^EXP_DOCKERFILE_MOVED_SHA256=./EXP_DOCKERFILE_MOVED_SHA256=0/' "$D/scripts/build-guacd-source-base"
+expect_fail "(base move) a moved-Dockerfile SHA-256 that differs from the result of apply_base_move fails" "the moved Dockerfile SHA-256 is not 0" "$D/scripts/build-guacd-source-base" patched --no-build
+D="$WORK/sbm2"; mkcopy "$D"; sed -i.bak 's/-Wno-error=int-conversion"/-Wno-error=int-conversion -Wno-error=return-type"/' "$D/scripts/build-guacd-source-base"
+expect_fail "(base move) an altered apply_base_move edit fails the pinned result" "the moved Dockerfile SHA-256 is not" "$D/scripts/build-guacd-source-base" control --no-build
 D="$WORK/sb4"; mkcopy "$D"; python3 - "$D/SOURCE-PINS" <<'PY'
 import sys, re
 f = sys.argv[1]
