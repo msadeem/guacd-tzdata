@@ -90,9 +90,14 @@ ssh-keygen -q -t ecdsa -N '' -f /t/other_ecdsa
 ssh-keygen -q -t rsa -N '' -f /t/other_rsa
 ssh-keygen -q -t ecdsa -b 384 -N '' -f /etc/ssh/ssh_host_ecdsa384_key
 ssh-keygen -q -t ecdsa -b 521 -N '' -f /etc/ssh/ssh_host_ecdsa521_key
+# PerSourcePenalties no: OpenSSH 10 (Alpine 3.25) penalises a source that connects without authenticating (1 s per
+# connection, refused above 15 s accumulated). The harness never authenticates and opens about 20 connections from
+# one address, so on a fast runner the last ones are refused (handshake=FAILED) whatever the client does; measured: the
+# sshd log shows the penalty rising to 14 s remaining. This is server-side test plumbing, not a libssh2 or patch effect.
 cat > /etc/ssh/sshd_config <<CFG
 Port 22
 ListenAddress localhost
+PerSourcePenalties no
 HostKey /etc/ssh/ssh_host_ecdsa_key
 HostKey /etc/ssh/ssh_host_ecdsa384_key
 HostKey /etc/ssh/ssh_host_ecdsa521_key
@@ -104,6 +109,7 @@ CFG
 cat > /etc/ssh/sshd_config2 <<CFG
 Port 2222
 ListenAddress localhost
+PerSourcePenalties no
 PidFile /run/sshd2.pid
 HostKey /etc/ssh/ssh_host_ecdsa_key
 HostKey /etc/ssh/ssh_host_rsa_key
