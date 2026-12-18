@@ -96,9 +96,9 @@ published.final-ref=ghcr.io/msadeem/guacd-tzdata@sha256:0b177e32c00124e524af19e1
 
 # The ONE accepted dependency difference against the upstream base and the published final
 # image (owner ruling 2026-12-04): Alpine 3.18 now serves only the newer ca-certificates
-# package (the old .apk is gone; this ruling is about the 3.18 base and applies to comparisons against the BASE image
-# only, the 3.25 base has no such difference). Format: <package>:<old version>-><new version>. Used only by
-# scripts/guacd-base-equivalence --allow-pins, and only against those two references.
+# package (the old .apk is gone; this ruling is about the 3.18 base). Format: <package>:<old version>-><new version>. Used only by
+# scripts/guacd-base-equivalence --allow-pins, and only against the 3.18-based references (that upstream base and the
+# published final image); the 3.25 build has no such difference.
 allow.diff.apk=ca-certificates:20241121-r1->20261020-r0
 
 # Pinned package sets: `apk info -v` (C-locale sorted) of the stage-1 image and of its builder stage, from the

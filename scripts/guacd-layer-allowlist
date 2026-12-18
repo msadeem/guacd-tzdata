@@ -36,7 +36,9 @@ bookkeeping lib/apk/db/lock size=0
 
 # tzdata extras outside usr/share/zoneinfo/: NONE. Measured on a clean native linux/amd64
 # build of the Alpine 3.25 base with tzdata 2026f-r0 on the classic overlay2 store: the added layer holds 639 entries,
-# 623 of them under usr/share/zoneinfo/ (the tree) and 16 others: the bookkeeping files above (the lock only on
-# overlay2; apk.log and scripts.tar.gz are apk-tools 3) and their parent directories (etc, etc/apk, lib, lib/apk,
-# lib/apk/db, usr, usr/share, var, var/log). (The Alpine 3.18 / tzdata 2025b-r0 measurement was 1243 and 12.)
+# 623 of them below usr/share/zoneinfo/ (the tree) and 16 others: the directory usr/share/zoneinfo itself, the 6
+# bookkeeping files above (etc/apk/world, lib/apk/db/installed, lib/apk/db/lock, lib/apk/db/scripts.tar.gz,
+# lib/apk/db/triggers, var/log/apk.log; the lock only on overlay2, scripts.tar.gz and apk.log are apk-tools 3) and 9 parent
+# directories (etc, etc/apk, lib, lib/apk, lib/apk/db, usr, usr/share, var, var/log). The Alpine 3.18 / tzdata 2025b-r0
+# measurement was 1243 and 12.
 # A build under emulation that leaves other paths (for example a cache directory) is correctly refused.

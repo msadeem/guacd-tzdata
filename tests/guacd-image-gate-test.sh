@@ -492,10 +492,6 @@ D="$WORK/sb2"; mkcopy "$D"; pinsedit "$D" "patch.3.after-blob=337237f8" "patch.3
 expect_fail "(S1) a wrong 'after' blob in SOURCE-PINS fails" "SOURCE-PINS patch.3.after-blob is 337237f9" "$D/scripts/build-guacd-source-base" patched --no-build
 D="$WORK/sb3"; mkcopy "$D"; pinsedit "$D" "guacamole-server.commit=1f664e08" "guacamole-server.commit=2f664e08"
 expect_fail "(S1) a SOURCE-PINS entry that disagrees with a script constant fails" "SOURCE-PINS guacamole-server.commit is 2f664e08" "$D/scripts/build-guacd-source-base" control --no-build
-D="$WORK/sbm"; mkcopy "$D"; sed -i.bak 's/^EXP_DOCKERFILE_MOVED_SHA256=./EXP_DOCKERFILE_MOVED_SHA256=0/' "$D/scripts/build-guacd-source-base"
-expect_fail "(base move) a moved-Dockerfile SHA-256 that differs from the result of apply_base_move fails" "the moved Dockerfile SHA-256 is not 0" "$D/scripts/build-guacd-source-base" patched --no-build
-D="$WORK/sbm2"; mkcopy "$D"; sed -i.bak 's/-Wno-error=int-conversion"/-Wno-error=int-conversion -Wno-error=return-type"/' "$D/scripts/build-guacd-source-base"
-expect_fail "(base move) an altered apply_base_move edit fails the pinned result" "the moved Dockerfile SHA-256 is not" "$D/scripts/build-guacd-source-base" control --no-build
 D="$WORK/sb4"; mkcopy "$D"; python3 - "$D/SOURCE-PINS" <<'PY'
 import sys, re
 f = sys.argv[1]
@@ -596,6 +592,11 @@ grep -q 'archive "\$EXP_COMMIT" | tar' "$SRCB" && grep -q 'tar.umask=0022' "$SRC
 UP="${GUACD_TEST_UPSTREAM_CLONE:-}"
 if [[ -n "$UP" && -d "$UP" ]]; then
   export GUACAMOLE_SERVER_SRC="$UP"
+  # apply_base_move runs after the upstream tree is read, so these two need the clone (GUACAMOLE_SERVER_SRC above)
+  D="$WORK/sbm"; mkcopy "$D"; sed -i.bak 's/^EXP_DOCKERFILE_MOVED_SHA256=./EXP_DOCKERFILE_MOVED_SHA256=0/' "$D/scripts/build-guacd-source-base"
+  expect_fail "(base move) a moved-Dockerfile SHA-256 that differs from the result of apply_base_move fails" "the moved Dockerfile SHA-256 is not 0" "$D/scripts/build-guacd-source-base" patched --no-build
+  D="$WORK/sbm2"; mkcopy "$D"; sed -i.bak 's/-Wno-error=int-conversion"/-Wno-error=int-conversion -Wno-error=return-type"/' "$D/scripts/build-guacd-source-base"
+  expect_fail "(base move) an altered apply_base_move edit fails the pinned result" "the moved Dockerfile SHA-256 is not" "$D/scripts/build-guacd-source-base" control --no-build
   expect_pass "(S1) variant patched: strict apply chain and final blob" "ok: source checks (patched: 7 patch(es), final rdp.c blob 5d86485357bd190f6e0f70eeba2d8f8435526c77, rwlock.c 925a2c14837954a54f33a87189b2913723a8177b, rwlock.h 90a4546d231d66a1a19ed32c54a1f5229599630d, ssh.c 911b510cd6f08370770667addfa2192bec94a1e7)" "$SRCB" patched --no-build
   expect_pass "(S1) variant patched3 (proof control): 0001-0003, pristine rwlock blobs" "ok: source checks (patched3: 3 patch(es), final rdp.c blob 337237f8d6be0ea13cc826fedc4656a4f468c6d1, rwlock.c 1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b, rwlock.h 88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0, ssh.c 37bd9d7022f4140cacac5a178d07d352c432e5dc)" "$SRCB" patched3 --no-build
   expect_pass "(S1) variant control: no patch, final blob aad1763b" "ok: source checks (control: 0 patch(es), final rdp.c blob aad1763b855b18c099a5aefe08d165e998f38bee, rwlock.c 1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b" "$SRCB" control --no-build
