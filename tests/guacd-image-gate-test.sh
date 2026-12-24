@@ -526,7 +526,7 @@ for kv in "guacamole-server.rdp-c-sha256=39242358|guacamole-server.rdp-c-sha256=
           "patch.4.file=patches/0004-GUACAMOLE-1998.diff|patch.4.file=patches/0004-OTHER.diff" \
           "alpine.index-digest=sha256:deacde40|alpine.index-digest=sha256:edeacde4" "with.freerdp.commit=7f6cc93c|with.freerdp.commit=8f6cc93c" \
           "with.libwebsockets.commit=ab9df9cf|with.libwebsockets.commit=bb9df9cf" "apk.runtime.sha256=6657bd3f|apk.runtime.sha256=7657bd3f" \
-          "apk.builder.sha256=403d3098|apk.builder.sha256=7403d309"; do
+          "apk.builder.sha256=b81999b5|apk.builder.sha256=781999b5"; do
   D="$WORK/sbx"; mkcopy "$D"; pinsedit "$D" "${kv%%|*}" "${kv##*|}"
   want_key="${kv%%=*}"; [[ "$want_key" == patch.4.* ]] && want_key="SOURCE-PINS ${want_key}" || want_key="SOURCE-PINS ${want_key}"
   expect_fail "(S1/M-6) SOURCE-PINS ${kv%%=*} that disagrees with the script constant fails" "$want_key is" "$D/scripts/build-guacd-source-base" control --no-build

@@ -59,7 +59,7 @@ EXP_CONTROL_FINAL_BLOB=aad1763b855b18c099a5aefe08d165e998f38bee
 # the pinned apk package lists (pins/apk-runtime.txt: `apk info -v` of the stage-1 image; pins/apk-builder.txt: of
 # the builder stage), SHA-256 of the files; SOURCE-PINS holds the same values
 EXP_APK_RUNTIME_SHA256=6657bd3f604e5c8b315c7df150a7fa2a692b18cdede90ee3e602e2166cff4aee
-EXP_APK_BUILDER_SHA256=403d3098904ca47e04aa5c742e5007cf88975015a1adea63adb320291b7ef444
+EXP_APK_BUILDER_SHA256=b81999b591ebb59cc34cf18f8a2f8da194560194fcdd0472a4fb3cc951b6dc78
 EXP_WITH_FREERDP=7f6cc93c21d7f0faad6daacca06f494f29ce882c
 EXP_WITH_LIBSSH2=a312b43325e3383c865a87bb1d26cb52e3292641
 EXP_WITH_LIBTELNET=c979e8a9d23cfec82dec81be82c3c8f9139fa04a

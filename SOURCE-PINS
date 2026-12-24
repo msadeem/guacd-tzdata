@@ -119,7 +119,7 @@ allow.diff.apk=ca-certificates:20241121-r1->20261020-r0
 apk.runtime.file=pins/apk-runtime.txt
 apk.runtime.sha256=6657bd3f604e5c8b315c7df150a7fa2a692b18cdede90ee3e602e2166cff4aee
 apk.builder.file=pins/apk-builder.txt
-apk.builder.sha256=403d3098904ca47e04aa5c742e5007cf88975015a1adea63adb320291b7ef444
+apk.builder.sha256=b81999b591ebb59cc34cf18f8a2f8da194560194fcdd0472a4fb3cc951b6dc78
 
 platform=linux/amd64
 # tzdata of the Alpine 3.25 package index at the time of the base move (label guacd-tzdata.tzdata-version of the image)
