@@ -71,7 +71,7 @@ jobs:
         with:
           driver: docker
 
-      # Source mode: stage 1 builds guacd 1.6.0 from source with patches 0001-0007 (upstream's own
+      # Source mode: stage 1 builds guacd 1.6.0 from source with patches 0001-0008 (upstream's own
       # Dockerfile). Pinned and checked against constants of the script: the source commit and tree, the
       # patch files, the library commits, the Alpine image digest and the apk package lists (pins/).
       # It needs network access to github.com and the Alpine 3.25 mirrors.

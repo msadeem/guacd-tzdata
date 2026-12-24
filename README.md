@@ -8,7 +8,7 @@ pinned patch list, plus the Alpine `tzdata` package.
 The upstream [`guacamole/guacd`](https://hub.docker.com/r/guacamole/guacd) image ships no
 time-zone database (no `/usr/share/zoneinfo`), so a requested time zone cannot be applied
 and every session runs as UTC. This image adds the `tzdata` package in one layer on top of a base. It
-also fixes two defects in guacd 1.6.0 that upstream has fixed only after the 1.6.0 release:
+also carries these fixes that upstream made to guacd after the 1.6.0 release:
 
 - the RDP client loop could keep running after a session ended (GUACAMOLE-2221, GUACAMOLE-2255, plus one small
   local change that keeps the disconnect-reason mapping);
@@ -16,11 +16,11 @@ also fixes two defects in guacd 1.6.0 that upstream has fixed only after the 1.6
   read-write lock created one key (GUACAMOLE-1998).
 
 The base is therefore not the upstream image but the same upstream Dockerfile, run at the 1.6.0 commit
-with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0007`
+with the FreeRDP 2.11.7 and the other library commits of `SOURCE-PINS` (what is pinned is listed below), with patches `0001` to `0008`
 applied by a strict apply (no offset, no fuzz). The user, entrypoint and configuration are the upstream ones. When
 upstream ships a release with these fixes and a time-zone database, this image is no longer needed.
 
-The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004+0005+0006+0007`. The base
+The image is labelled `guacd-tzdata.mode=patched-source` and `guacd-tzdata.patch-set=0001+0002+0003+0004+0005+0006+0007+0008`. The base
 labels `guacd-tzdata.source.commit`, `.patches` and `.pins` record the upstream commit, the patch file hashes and the
 hash of `SOURCE-PINS`. The earlier upstream-plus-tzdata mode still exists in the scripts (labelled
 `upstream-tzdata`, patch set `none`); the workflows no longer use it.
@@ -112,7 +112,7 @@ Tests:
     tests/guacd-image-gate-test.sh
     tests/hostkey-pref-test.sh      # patch 0006: Docker, an OpenSSH server offering ed25519, ecdsa and rsa host keys
 
-## Source-built guacd base (patches 0001-0007)
+## Source-built guacd base (patches 0001-0008)
 
 `SOURCE-PINS`, `patches/` and `scripts/build-guacd-source-base` build guacd 1.6.0 from source with upstream's own
 Dockerfile. The product variant `patched` applies, in order and with a strict apply (no offset, no fuzz):
@@ -148,6 +148,8 @@ Dockerfile. The product variant `patched` applies, in order and with a strict ap
    connection thread with the initial size or from the handler once connected; publishes `rfb_client` only after the
    recording, display and render thread exist; and destroys the render thread under a new `input_lock` that the mouse
    handler also takes, so input at disconnect cannot use it after free; a user size arriving before the initial size is kept for the connection thread and sent after the owner's handshake size; and the free handler joins the client thread whenever it was started (also when `rfb_client` was never published).
+6. `0008` upstream commit 6f4b4516 (GUACAMOLE-2270), `src/libguac/display.c` only: `guac_display_dup()` takes a layer's size
+   from the last frame instead of the pending frame.
 
 Pins: each patch has its file SHA-256 and the rdp.c blob after it; the after-apply blobs of `rwlock.c` and `rwlock.h` are
 pinned in `SOURCE-PINS` and again as constants of the build script, as are the `ssh.c` blobs before and after `0006` and the patched blobs of the seven vnc files of `0007` (0006
@@ -160,8 +162,8 @@ Every user of the changed header is therefore recompiled: `libguac.so`, the `lib
 0004, not a broader change. Never mix this image's `libguac.so` with plugins or binaries from another build (no SONAME
 bump); the stage-1 source build satisfies that.
 
-Variants: `patched` (0001-0007, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
-is the same-pipeline proof CONTROL for 0004 (it also lacks 0005, which touches only `libguac-client-rdp`, 0006, which touches only `src/common-ssh` (compiled into the ssh, rdp and vnc plugins), and 0007, which touches only `src/protocols/vnc`; the plugin `.so` files are already in the allowed set). It is selected explicitly
+Variants: `patched` (0001-0008, the product), `control` (no patch, upstream-equivalent) and `patched3` (0001-0003). `patched3`
+is the same-pipeline proof CONTROL for 0004 (it also lacks 0005, which touches only `libguac-client-rdp`, 0006, which touches only `src/common-ssh` (compiled into the ssh, rdp and vnc plugins), 0007, which touches only `src/protocols/vnc`, and 0008, which touches only the display code of `libguac`; the plugin `.so` files are already in the allowed set). It is selected explicitly
 (`scripts/build-guacd-source-base patched3`, or `scripts/isolated-host-build-runbook <run-dir> --proof-control`), is labelled
 `patched3` in its tag, record and archives, and is never the product.
 
