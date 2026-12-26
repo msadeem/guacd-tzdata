@@ -5,8 +5,8 @@
 #   scripts/build-guacd-source-base <patched|control|patched3> [--no-build]
 #
 # Builds apache/guacamole-server 1.6.0 with upstream's own Dockerfile and the pins of
-# SOURCE-PINS. Variant "patched" (the product) applies the thirteen patches of SOURCE-PINS in
-# order (0001-0013); variant "control" applies none; variant "patched3" applies 0001-0003
+# SOURCE-PINS. Variant "patched" (the product) applies the fourteen patches of SOURCE-PINS in
+# order (0001-0014); variant "control" applies none; variant "patched3" applies 0001-0003
 # only and is the same-pipeline PROOF CONTROL for patch 0004 (selected explicitly, never the
 # product, labelled "patched3" in the tag, the record and the runbook). --no-build stops
 # after every source check (no Docker).
@@ -32,15 +32,15 @@ EXP_DOCKERFILE_BLOB=8ec9f4b69bf8da23003efd2d3427080ac15f5302
 EXP_DOCKERFILE_MOVED_SHA256=84c36bcb0220ec300e0cb26a2690e567d73cf60786f3a57bffac7ed6a7b7b6d2
 EXP_RDP_SHA256=392423580bd8594a96b03f09f2e556828a2b7c8ef31bafae1849ffa2eb3272d0
 EXP_DOCKERFILE_SHA256=85789ea976d9b7a8f040e305faf3c76bfaddda3bbb32e4086a3627cfcc20a105
-# patched3 = 0001-0003 (the proof control for 0004); patched = 0001-0013 (0005 changes rdp.c only; 0006 changes common-ssh/ssh.c only; 0007 changes protocols/vnc only)
+# patched3 = 0001-0003 (the proof control for 0004); patched = 0001-0014 (0005 changes rdp.c only; 0006 changes common-ssh/ssh.c only; 0007 changes protocols/vnc only; 0014 changes libguac/socket-broadcast.c only)
 EXP_PATCHED3_RDP_SHA256=49aedc4bb7952496db7bbb2a2561f01fc6b8ace770e86a4de1508245c054bf7b
 EXP_PATCHED_RDP_SHA256=dc3875787960979ae6e7ccb3639c4a2fd42172b70de5b24d309f2989a8749ddb
 EXP_ALPINE_FIRST_LAYER=192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3
-EXP_PATCH_FILES=(patches/0001-GUACAMOLE-2221-loop-exit-only.diff patches/0002-GUACAMOLE-2255.diff patches/0003-LOCAL-keep-disconnect-mapping.diff patches/0004-GUACAMOLE-1998.diff patches/0005-LOCAL-wait-for-owner-before-drive-expose.diff patches/0006-LOCAL-hostkey-method-pref.diff patches/0007-LOCAL-vnc-defer-size-before-connect.diff patches/0008-GUACAMOLE-2270.diff patches/0009-GUACAMOLE-2241-plan-loop.diff patches/0010-GUACAMOLE-2118-frame-complete-loop.diff patches/0011-GUACAMOLE-2083-frame-lock-order.diff patches/0012-GUACAMOLE-2234-layer-clear-race.diff patches/0013-GUACAMOLE-2118-deferred-layer-destroy.diff)
-EXP_PATCH_SHA256=(bbcd039e589da81b4a49e16ddd9977c4e7781a07a2288e214e6f1639bd7cd3fb ad6a64495d54d808dd63e1f360c750e469d29e60a317da80a90822f3d26bee59 5e7dc3c9f7a6807f058ba08ccbfda600a6b3f7ee143cfb5b5d48f3374fbb055d 321e50bbf31af8d383dce0b1301f28dcf9fdf080515088c2d39abd5e2c13285b 56412d8c6cd1524a67d78cb172e0dab0570bfec4926b54c33f5649b019a063de b1a3fb17168e596bc7c013f4d6b18abc1d50cdd35c25599f20a0c765ceda6da1 836acfdbee4b192f27fd0752eda7ffc0651401e57dfe5ced0c3f8bbf70f84d68 aaa56c72a906605fedc86f1035e9208ad3021dd3e686e5e170e16d922a538691 1e673c1f8f2cc265e0f300fbffe773e7d12227053fa82fac44757b9a02de7575 6d9f3ea4b014f0d4785b1fe5ec5ca8512ffa4e16120c3bca8448aff5661bf794 c50b3e8f289e98ce1a8bcc1e67fa2b29a68db04d86149e686249d147f948aae1 483c05bb5f95e32ea81ad2cabdfd81c5943d3162edefab8dd679ebbc9df1aec8 829700ecf395de7a70f210eed61b6e055576f3c3270c0ebc49841b14ffea37ef)
-EXP_PATCH_AFTER=(75b4593f9e0154d46f3e28fe700c34e9abf37c75 f0741580c604a923c5d3131d8e82068a2bc6fa7b 337237f8d6be0ea13cc826fedc4656a4f468c6d1 337237f8d6be0ea13cc826fedc4656a4f468c6d1 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77)
+EXP_PATCH_FILES=(patches/0001-GUACAMOLE-2221-loop-exit-only.diff patches/0002-GUACAMOLE-2255.diff patches/0003-LOCAL-keep-disconnect-mapping.diff patches/0004-GUACAMOLE-1998.diff patches/0005-LOCAL-wait-for-owner-before-drive-expose.diff patches/0006-LOCAL-hostkey-method-pref.diff patches/0007-LOCAL-vnc-defer-size-before-connect.diff patches/0008-GUACAMOLE-2270.diff patches/0009-GUACAMOLE-2241-plan-loop.diff patches/0010-GUACAMOLE-2118-frame-complete-loop.diff patches/0011-GUACAMOLE-2083-frame-lock-order.diff patches/0012-GUACAMOLE-2234-layer-clear-race.diff patches/0013-GUACAMOLE-2118-deferred-layer-destroy.diff patches/0014-LOCAL-broadcast-join-race.diff)
+EXP_PATCH_SHA256=(bbcd039e589da81b4a49e16ddd9977c4e7781a07a2288e214e6f1639bd7cd3fb ad6a64495d54d808dd63e1f360c750e469d29e60a317da80a90822f3d26bee59 5e7dc3c9f7a6807f058ba08ccbfda600a6b3f7ee143cfb5b5d48f3374fbb055d 321e50bbf31af8d383dce0b1301f28dcf9fdf080515088c2d39abd5e2c13285b 56412d8c6cd1524a67d78cb172e0dab0570bfec4926b54c33f5649b019a063de b1a3fb17168e596bc7c013f4d6b18abc1d50cdd35c25599f20a0c765ceda6da1 836acfdbee4b192f27fd0752eda7ffc0651401e57dfe5ced0c3f8bbf70f84d68 aaa56c72a906605fedc86f1035e9208ad3021dd3e686e5e170e16d922a538691 1e673c1f8f2cc265e0f300fbffe773e7d12227053fa82fac44757b9a02de7575 6d9f3ea4b014f0d4785b1fe5ec5ca8512ffa4e16120c3bca8448aff5661bf794 c50b3e8f289e98ce1a8bcc1e67fa2b29a68db04d86149e686249d147f948aae1 483c05bb5f95e32ea81ad2cabdfd81c5943d3162edefab8dd679ebbc9df1aec8 829700ecf395de7a70f210eed61b6e055576f3c3270c0ebc49841b14ffea37ef 158c8f31539bf437851aa1247932c837d827e78dc52996332cb08252d4799a61)
+EXP_PATCH_AFTER=(75b4593f9e0154d46f3e28fe700c34e9abf37c75 f0741580c604a923c5d3131d8e82068a2bc6fa7b 337237f8d6be0ea13cc826fedc4656a4f468c6d1 337237f8d6be0ea13cc826fedc4656a4f468c6d1 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77 5d86485357bd190f6e0f70eeba2d8f8435526c77)
 # 0004 (upstream b8e4a4df) touches src/libguac/rwlock.c and src/libguac/guacamole/rwlock.h only. The pristine blobs
-# are those of the 1.6.0 tag; the patched blobs are the blobs after 0001-0013.
+# are those of the 1.6.0 tag; the patched blobs are the blobs after 0001-0014.
 # 0006 touches src/common-ssh/ssh.c only (pristine blob of the 1.6.0 tag, patched blob after 0006).
 EXP_SSH_C_PRISTINE=37bd9d7022f4140cacac5a178d07d352c432e5dc
 EXP_SSH_C_PATCHED=911b510cd6f08370770667addfa2192bec94a1e7
@@ -48,6 +48,9 @@ EXP_VNC_PATCHED=(client.c:client-c:4c2d360f10525aeb68b41fcee080969d9764868f clip
 # 0007 touches src/protocols/vnc only (file:pin-name:blob after 0007; the pristine blobs follow from the pinned tree)
 # 0008-0013 (upstream display fixes) touch these src/libguac files only (file:blob of the 1.6.0 tag:blob after 0013)
 EXP_DISPLAY_FILES=(display.c:f4a0f6563d51ee3067c274bf233839899d70e7f9:4ec19d2cb47ea0ff543471c1c84b967029756386 display-flush.c:c3985431db2ee190596a6dad902632bab6940706:aef8208d229e949f7f29795c5c19e6e58b637b52 display-plan.c:6cd726bbd4633fc8e3570cc87aa7ac1e97023013:13ee2d5cf744945a5ae62581967d500d177c66d2 display-priv.h:255fb8977c2e152338a242a53babe27efdb720a5:5980a86126d5e8c256051e818818e6768e0f9d8a display-layer-list.c:f80aa3a4ecf43d043db5e0146eb77b6e24abdf88:ec24edef821c5e2e691e1e552636fa7cb3fdce0e display-worker.c:813306fdb0d26e0d4f5b069467e23c890ea7eacd:eb251263c63fd8392acaef5521056a6d4d67d1a8)
+# 0014 touches src/libguac/socket-broadcast.c only (pristine blob of the 1.6.0 tag, patched blob after 0014)
+EXP_BROADCAST_C_PRISTINE=99736ac2a1bbdedee44ec5c4fe69daed9c6d00a1
+EXP_BROADCAST_C_PATCHED=f1cfbbaf60f0ff1873294196dc9e04c5a7c539a7
 EXP_RWLOCK_C_PRISTINE=1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b
 EXP_RWLOCK_H_PRISTINE=88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0
 EXP_RWLOCK_C_PATCHED=925a2c14837954a54f33a87189b2913723a8177b
@@ -73,7 +76,7 @@ fail() { echo "FAIL: $1" >&2; return 1; }
 # build against OpenSSL 3); (2) webkit2gtk-dev dropped (nothing built here uses it; gone from Alpine 3.25); (3) ENV
 # CMAKE_POLICY_VERSION_MINIMUM=3.5 in the builder stage (global to every CMake stage; CMake 4 refuses the old
 # cmake_minimum_required of libvncserver 0.9.15); (4) ENV CC with three -Wno-error flags in the FREERDP stage ONLY (GCC 14+
-# makes FreeRDP 2.11.7's old pointer-type and declaration warnings errors). guacd, its plugins and patches 0001-0013 are
+# makes FreeRDP 2.11.7's old pointer-type and declaration warnings errors). guacd, its plugins and patches 0001-0014 are
 # built with plain gcc, so those diagnostics stay errors there.
 apply_base_move() {
   local f="$1"
@@ -125,6 +128,8 @@ apply_chain() {
   [[ "$(git hash-object "$rwc")" == "$EXP_RWLOCK_C_PRISTINE" ]] || { fail "the pristine rwlock.c blob is $(git hash-object "$rwc"), expected $EXP_RWLOCK_C_PRISTINE"; return 1; }
   [[ "$(git hash-object "$rwh")" == "$EXP_RWLOCK_H_PRISTINE" ]] || { fail "the pristine rwlock.h blob is $(git hash-object "$rwh"), expected $EXP_RWLOCK_H_PRISTINE"; return 1; }
   [[ "$(git hash-object "$sshc")" == "$EXP_SSH_C_PRISTINE" ]] || { fail "the pristine ssh.c blob is $(git hash-object "$sshc"), expected $EXP_SSH_C_PRISTINE"; return 1; }
+  local bc="$tree/src/libguac/socket-broadcast.c"
+  [[ "$(git hash-object "$bc")" == "$EXP_BROADCAST_C_PRISTINE" ]] || { fail "the pristine socket-broadcast.c blob is not $EXP_BROADCAST_C_PRISTINE"; return 1; }
   local d df dp dn
   for d in "${EXP_DISPLAY_FILES[@]}"; do
     IFS=: read -r df dp dn <<<"$d"
@@ -178,11 +183,15 @@ apply_chain() {
       [[ "$blob" == "$vb" ]] || { fail "the final vnc/$vf blob is $blob, variant patched expects $vb"; return 1; }
     done
   fi
+  local wantb="$EXP_BROADCAST_C_PRISTINE"
+  [[ "$variant" == patched ]] && wantb="$EXP_BROADCAST_C_PATCHED"
+  blob="$(git hash-object "$bc")"
+  [[ "$blob" == "$wantb" ]] || { fail "the final socket-broadcast.c blob is $blob, variant $variant expects $wantb"; return 1; }
 }
 
 # check_pins_against_constants <pins-file> <variant>: SOURCE-PINS must agree with the constants,
-# and the pin list must be exactly the expected one (13 patches whatever the variant; the variant picks
-# how many are applied: control none, patched3 the first three, patched all thirteen).
+# and the pin list must be exactly the expected one (14 patches whatever the variant; the variant picks
+# how many are applied: control none, patched3 the first three, patched all fourteen).
 check_pins_against_constants() {
   local pins="$1" variant="$2" v i count
   local vnc_kvs=() ve
@@ -203,7 +212,8 @@ check_pins_against_constants() {
             "with.libtelnet.commit=$EXP_WITH_LIBTELNET" "with.libvncclient.commit=$EXP_WITH_LIBVNCCLIENT" \
             "with.libwebsockets.commit=$EXP_WITH_LIBWEBSOCKETS" \
             "apk.runtime.file=pins/apk-runtime.txt" "apk.runtime.sha256=$EXP_APK_RUNTIME_SHA256" \
-            "apk.builder.file=pins/apk-builder.txt" "apk.builder.sha256=$EXP_APK_BUILDER_SHA256"; do
+            "apk.builder.file=pins/apk-builder.txt" "apk.builder.sha256=$EXP_APK_BUILDER_SHA256" \
+            "guacamole-server.socket-broadcast-c-blob=$EXP_BROADCAST_C_PRISTINE" "patched.socket-broadcast-c-blob=$EXP_BROADCAST_C_PATCHED"; do
     v="$(pins_get "$pins" "${kv%%=*}")" || return 1
     [[ "$v" == "${kv#*=}" ]] || { fail "SOURCE-PINS ${kv%%=*} is $v, the script constant is ${kv#*=}"; return 1; }
   done

@@ -15,6 +15,7 @@ guacamole-server.dockerfile-sha256=85789ea976d9b7a8f040e305faf3c76bfaddda3bbb32e
 guacamole-server.rwlock-c-blob=1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b
 guacamole-server.rwlock-h-blob=88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0
 guacamole-server.ssh-c-blob=37bd9d7022f4140cacac5a178d07d352c432e5dc
+guacamole-server.socket-broadcast-c-blob=99736ac2a1bbdedee44ec5c4fe69daed9c6d00a1
 guacamole-server.display-c-blob=f4a0f6563d51ee3067c274bf233839899d70e7f9
 guacamole-server.display-flush-c-blob=c3985431db2ee190596a6dad902632bab6940706
 guacamole-server.display-plan-c-blob=6cd726bbd4633fc8e3570cc87aa7ac1e97023013
@@ -22,7 +23,7 @@ guacamole-server.display-priv-h-blob=255fb8977c2e152338a242a53babe27efdb720a5
 guacamole-server.display-layer-list-c-blob=f80aa3a4ecf43d043db5e0146eb77b6e24abdf88
 guacamole-server.display-worker-c-blob=813306fdb0d26e0d4f5b069467e23c890ea7eacd
 
-# Ordered patch list for variant "patched" = 0001-0013 (variant "control" applies none; variant "patched3" = 0001-0003 is the
+# Ordered patch list for variant "patched" = 0001-0014 (variant "control" applies none; variant "patched3" = 0001-0003 is the
 # same-pipeline proof CONTROL for 0004 (it also lacks 0005, 0006 and 0007) and is never the product).
 # "after" is the git blob of src/protocols/rdp/rdp.c once the file has been applied.
 patch.1.file=patches/0001-GUACAMOLE-2221-loop-exit-only.diff
@@ -77,12 +78,17 @@ patch.13.file=patches/0013-GUACAMOLE-2118-deferred-layer-destroy.diff
 patch.13.sha256=829700ecf395de7a70f210eed61b6e055576f3c3270c0ebc49841b14ffea37ef
 patch.13.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77
 patch.13.provenance=upstream 1221b59f (GUACAMOLE-2118, display-flush.c, display-layer-list.c, display-priv.h, display.c): removed layers are destroyed after the frame flush
+patch.14.file=patches/0014-LOCAL-broadcast-join-race.diff
+patch.14.sha256=158c8f31539bf437851aa1247932c837d827e78dc52996332cb08252d4799a61
+patch.14.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77
+patch.14.provenance=ours, not upstream: src/libguac/socket-broadcast.c only; a broadcast socket holds its user-list lock for reading from the start to the end of each instruction, so a user is never added to or removed from the list while an instruction is half written (a joining viewer received only the tail of an instruction and was disconnected)
 # patch.N.after-blob is the blob of src/protocols/rdp/rdp.c after patch N (0004 does not touch rdp.c, so it stays
 # 337237f8; 0005 changes rdp.c only, so patched3 = 0001-0003 ends at 337237f8 and patched ends at 5d864853; 0006 changes src/common-ssh/ssh.c only, so its after-blob stays the rdp.c blob and ssh.c is pinned separately below). The two rwlock blobs below are the blobs of src/libguac/rwlock.c and
 # src/libguac/guacamole/rwlock.h once 0001-0007 are applied (variants control and patched3 keep the pristine blobs above).
 patched.rwlock-c-blob=925a2c14837954a54f33a87189b2913723a8177b
 patched.rwlock-h-blob=90a4546d231d66a1a19ed32c54a1f5229599630d
 patched.ssh-c-blob=911b510cd6f08370770667addfa2192bec94a1e7
+patched.socket-broadcast-c-blob=f1cfbbaf60f0ff1873294196dc9e04c5a7c539a7
 patched.display-c-blob=4ec19d2cb47ea0ff543471c1c84b967029756386
 patched.display-flush-c-blob=aef8208d229e949f7f29795c5c19e6e58b637b52
 patched.display-plan-c-blob=13ee2d5cf744945a5ae62581967d500d177c66d2

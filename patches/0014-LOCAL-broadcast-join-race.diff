@@ -1,0 +1,93 @@
+diff --git a/src/libguac/socket-broadcast.c b/src/libguac/socket-broadcast.c
+index 99736ac2..f1cfbbaf 100644
+--- a/src/libguac/socket-broadcast.c
++++ b/src/libguac/socket-broadcast.c
+@@ -22,6 +22,7 @@
+ #include "guacamole/mem.h"
+ #include "guacamole/client.h"
+ #include "guacamole/error.h"
++#include "guacamole/rwlock.h"
+ #include "guacamole/socket.h"
+ #include "guacamole/user.h"
+ 
+@@ -68,6 +69,14 @@ typedef struct guac_socket_broadcast_data {
+      */
+     guac_socket_broadcast_handler* broadcast_handler;
+ 
++    /**
++     * The lock protecting the list of users that broadcast_handler iterates.
++     * It is held for reading from the beginning to the end of each instruction,
++     * so that no user can be added to (or removed from) that list while an
++     * instruction is only partially written.
++     */
++    guac_rwlock* users_lock;
++
+ } guac_socket_broadcast_data;
+ 
+ /**
+@@ -266,6 +275,11 @@ static void __guac_socket_broadcast_lock_handler(guac_socket* socket) {
+     /* Acquire exclusive access to socket */
+     pthread_mutex_lock(&(data->socket_lock));
+ 
++    /* Keep the set of users unchanged until the instruction is complete. This
++     * must be acquired before any user socket is locked: a thread holding the
++     * write lock may itself need to write to a user's socket. */
++    guac_rwlock_acquire_read_lock(data->users_lock);
++
+     /* Lock sockets of the users */
+     data->broadcast_handler(data->client, __lock_callback, NULL);
+ 
+@@ -310,6 +324,9 @@ static void __guac_socket_broadcast_unlock_handler(guac_socket* socket) {
+     /* Unlock sockets of all users */
+     data->broadcast_handler(data->client, __unlock_callback, NULL);
+ 
++    /* Users may now join or leave */
++    guac_rwlock_release_lock(data->users_lock);
++
+     /* Relinquish exclusive access to socket */
+     pthread_mutex_unlock(&(data->socket_lock));
+ 
+@@ -377,11 +394,15 @@ static int __guac_socket_broadcast_free_handler(guac_socket* socket) {
+  *     The handler that will perform the broadcast against a subset of users
+  *     of the provided client.
+  *
++ * @param users_lock
++ *     The lock protecting the list of users iterated by broadcast_handler.
++ *
+  * @return
+  *     The newly constructed broadcast socket
+  */
+ static guac_socket* __guac_socket_init(
+-        guac_client* client, guac_socket_broadcast_handler* broadcast_handler) {
++        guac_client* client, guac_socket_broadcast_handler* broadcast_handler,
++        guac_rwlock* users_lock) {
+ 
+     pthread_mutexattr_t lock_attributes;
+ 
+@@ -392,6 +413,7 @@ static guac_socket* __guac_socket_init(
+ 
+     /* Set the provided broadcast handler */
+     data->broadcast_handler = broadcast_handler;
++    data->users_lock = users_lock;
+ 
+     /* Store client as socket data */
+     data->client = client;
+@@ -419,14 +441,16 @@ static guac_socket* __guac_socket_init(
+ guac_socket* guac_socket_broadcast(guac_client* client) {
+ 
+     /* Broadcast to all connected non-pending users*/
+-    return __guac_socket_init(client, guac_client_foreach_user);
++    return __guac_socket_init(client, guac_client_foreach_user,
++            &(client->__users_lock));
+ 
+ }
+ 
+ guac_socket* guac_socket_broadcast_pending(guac_client* client) {
+ 
+     /* Broadcast to all connected pending users*/
+-    return __guac_socket_init(client, guac_client_foreach_pending_user);
++    return __guac_socket_init(client, guac_client_foreach_pending_user,
++            &(client->__pending_users_lock));
+ 
+ }
+ 

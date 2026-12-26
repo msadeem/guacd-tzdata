@@ -515,12 +515,12 @@ f = sys.argv[1]
 s = open(f).read()
 open(f, "w").write("\n".join(l for l in s.split("\n") if not l.startswith("patch.")))
 PY
-expect_fail "(S1) variant patched with an empty patch list fails" "SOURCE-PINS lists 0 patches, the script expects 13" "$D/scripts/build-guacd-source-base" patched --no-build
+expect_fail "(S1) variant patched with an empty patch list fails" "SOURCE-PINS lists 0 patches, the script expects 14" "$D/scripts/build-guacd-source-base" patched --no-build
 for kv in "guacamole-server.rdp-c-sha256=39242358|guacamole-server.rdp-c-sha256=49242358" "guacamole-server.dockerfile-sha256=85789ea9|guacamole-server.dockerfile-sha256=95789ea9" \
           "patched.rdp-c-sha256=dc387578|patched.rdp-c-sha256=b39a11a9" "alpine.first-layer-diff-id=sha256:192ef72f|alpine.first-layer-diff-id=sha256:f92ef72f" \
           "guacamole-server.rwlock-c-blob=1ed71766|guacamole-server.rwlock-c-blob=2ed71766" "guacamole-server.rwlock-h-blob=88d0029e|guacamole-server.rwlock-h-blob=98d0029e" \
           "patched.rwlock-c-blob=925a2c14|patched.rwlock-c-blob=825a2c14" "patched.rwlock-h-blob=90a4546d|patched.rwlock-h-blob=80a4546d" \
-          "guacamole-server.ssh-c-blob=37bd9d70|guacamole-server.ssh-c-blob=47bd9d70" "patched.ssh-c-blob=911b510c|patched.ssh-c-blob=a11b510c" \
+          "guacamole-server.ssh-c-blob=37bd9d70|guacamole-server.ssh-c-blob=47bd9d70" "patched.ssh-c-blob=911b510c|patched.ssh-c-blob=a11b510c" "patched.socket-broadcast-c-blob=f1cfbbaf|patched.socket-broadcast-c-blob=a1cfbbaf" \
           "patched.vnc-input-c-blob=d6394a41|patched.vnc-input-c-blob=a6394a41" "patch.6.sha256=b1a3fb17|patch.6.sha256=c1a3fb17" "patch.7.sha256=836acfdb|patch.7.sha256=f36acfdb" "patch.6.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c77|patch.6.after-blob=5d86485357bd190f6e0f70eeba2d8f8435526c78" \
           "patch.4.sha256=321e50bb|patch.4.sha256=421e50bb" "patch.4.after-blob=337237f8d6be0ea13cc826fedc4656a4f468c6d1|patch.4.after-blob=337237f9d6be0ea13cc826fedc4656a4f468c6d1" \
           "patch.4.file=patches/0004-GUACAMOLE-1998.diff|patch.4.file=patches/0004-OTHER.diff" \
@@ -597,7 +597,7 @@ if [[ -n "$UP" && -d "$UP" ]]; then
   expect_fail "(base move) a moved-Dockerfile SHA-256 that differs from the result of apply_base_move fails" "the moved Dockerfile SHA-256 is not 0" "$D/scripts/build-guacd-source-base" patched --no-build
   D="$WORK/sbm2"; mkcopy "$D"; sed -i.bak 's/-Wno-error=int-conversion"/-Wno-error=int-conversion -Wno-error=return-type"/' "$D/scripts/build-guacd-source-base"
   expect_fail "(base move) an altered apply_base_move edit fails the pinned result" "the moved Dockerfile SHA-256 is not" "$D/scripts/build-guacd-source-base" control --no-build
-  expect_pass "(S1) variant patched: strict apply chain and final blob" "ok: source checks (patched: 7 patch(es), final rdp.c blob 5d86485357bd190f6e0f70eeba2d8f8435526c77, rwlock.c 925a2c14837954a54f33a87189b2913723a8177b, rwlock.h 90a4546d231d66a1a19ed32c54a1f5229599630d, ssh.c 911b510cd6f08370770667addfa2192bec94a1e7)" "$SRCB" patched --no-build
+  expect_pass "(S1) variant patched: strict apply chain and final blob" "ok: source checks (patched: 14 patch(es), final rdp.c blob 5d86485357bd190f6e0f70eeba2d8f8435526c77, rwlock.c 925a2c14837954a54f33a87189b2913723a8177b, rwlock.h 90a4546d231d66a1a19ed32c54a1f5229599630d, ssh.c 911b510cd6f08370770667addfa2192bec94a1e7)" "$SRCB" patched --no-build
   expect_pass "(S1) variant patched3 (proof control): 0001-0003, pristine rwlock blobs" "ok: source checks (patched3: 3 patch(es), final rdp.c blob 337237f8d6be0ea13cc826fedc4656a4f468c6d1, rwlock.c 1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b, rwlock.h 88d0029e1c86ffd6b28ee2b0bb79a637cb0f0dd0, ssh.c 37bd9d7022f4140cacac5a178d07d352c432e5dc)" "$SRCB" patched3 --no-build
   expect_pass "(S1) variant control: no patch, final blob aad1763b" "ok: source checks (control: 0 patch(es), final rdp.c blob aad1763b855b18c099a5aefe08d165e998f38bee, rwlock.c 1ed71766415cb16f6f4ac7b35c70d0fe18e4e33b" "$SRCB" control --no-build
   D="$WORK/sb7"; mkcopy "$D"; printf '\n' >> "$D/patches/0002-GUACAMOLE-2255.diff"
@@ -630,8 +630,8 @@ CHAINEOF
   sha() { python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
   F1=patches/0001-GUACAMOLE-2221-loop-exit-only.diff; F2=patches/0002-GUACAMOLE-2255.diff
   S1="$(sha "$PROOT/$F1")"; S2="$(sha "$PROOT/$F2")"
-  F3=patches/0003-LOCAL-keep-disconnect-mapping.diff; F4=patches/0004-GUACAMOLE-1998.diff; F5=patches/0005-LOCAL-wait-for-owner-before-drive-expose.diff; F6=patches/0006-LOCAL-hostkey-method-pref.diff; F7=patches/0007-LOCAL-vnc-defer-size-before-connect.diff; F8=patches/0008-GUACAMOLE-2270.diff; F9=patches/0009-GUACAMOLE-2241-plan-loop.diff; F10=patches/0010-GUACAMOLE-2118-frame-complete-loop.diff; F11=patches/0011-GUACAMOLE-2083-frame-lock-order.diff; F12=patches/0012-GUACAMOLE-2234-layer-clear-race.diff; F13=patches/0013-GUACAMOLE-2118-deferred-layer-destroy.diff
-  S3="$(sha "$PROOT/$F3")"; S4="$(sha "$PROOT/$F4")"; S5="$(sha "$PROOT/$F5")"; S6="$(sha "$PROOT/$F6")"; S7="$(sha "$PROOT/$F7")"; S8="$(sha "$PROOT/$F8")"; S9="$(sha "$PROOT/$F9")"; S10="$(sha "$PROOT/$F10")"; S11="$(sha "$PROOT/$F11")"; S12="$(sha "$PROOT/$F12")"; S13="$(sha "$PROOT/$F13")"
+  F3=patches/0003-LOCAL-keep-disconnect-mapping.diff; F4=patches/0004-GUACAMOLE-1998.diff; F5=patches/0005-LOCAL-wait-for-owner-before-drive-expose.diff; F6=patches/0006-LOCAL-hostkey-method-pref.diff; F7=patches/0007-LOCAL-vnc-defer-size-before-connect.diff; F8=patches/0008-GUACAMOLE-2270.diff; F9=patches/0009-GUACAMOLE-2241-plan-loop.diff; F10=patches/0010-GUACAMOLE-2118-frame-complete-loop.diff; F11=patches/0011-GUACAMOLE-2083-frame-lock-order.diff; F12=patches/0012-GUACAMOLE-2234-layer-clear-race.diff; F13=patches/0013-GUACAMOLE-2118-deferred-layer-destroy.diff; F14=patches/0014-LOCAL-broadcast-join-race.diff
+  S3="$(sha "$PROOT/$F3")"; S4="$(sha "$PROOT/$F4")"; S5="$(sha "$PROOT/$F5")"; S6="$(sha "$PROOT/$F6")"; S7="$(sha "$PROOT/$F7")"; S8="$(sha "$PROOT/$F8")"; S9="$(sha "$PROOT/$F9")"; S10="$(sha "$PROOT/$F10")"; S11="$(sha "$PROOT/$F11")"; S12="$(sha "$PROOT/$F12")"; S13="$(sha "$PROOT/$F13")"; S14="$(sha "$PROOT/$F14")"
   A1=75b4593f9e0154d46f3e28fe700c34e9abf37c75; A2=f0741580c604a923c5d3131d8e82068a2bc6fa7b; A3=337237f8d6be0ea13cc826fedc4656a4f468c6d1; A5=5d86485357bd190f6e0f70eeba2d8f8435526c77
   # a patch whose hunk header is shifted by 3 lines applies only with an offset, and its hashes are all consistent
   sed 's/^@@ -618,7 +618,7 @@/@@ -615,7 +615,7 @@/' "$PROOT/$F2" > "$PROOT/patches/0002-shifted.diff"
@@ -641,9 +641,10 @@ CHAINEOF
   expect_fail "(S1) variant patched with an empty list fails at the final blob" "the final rdp.c blob is aad1763b855b18c099a5aefe08d165e998f38bee, variant patched expects 5d864853" chain "$PROOT" patched 0
   expect_fail "(S1) variant control with a patch fails at the final blob" "variant control expects aad1763b855b18c099a5aefe08d165e998f38bee" chain "$PROOT" control 1 $F1 $S1 75b4593f9e0154d46f3e28fe700c34e9abf37c75
   expect_fail "(S1) the second patch alone on a pristine tree fails at its 'after' blob" "after patch $F2 the rdp.c blob is" chain "$PROOT" patched 1 $F2 $S2 f0741580c604a923c5d3131d8e82068a2bc6fa7b
-  expect_pass "(S1) the full 0001-0013 chain applies strictly on a pristine tree" "" chain "$PROOT" patched 13 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5 $F6 $S6 $A5 $F7 $S7 $A5 $F8 $S8 $A5 $F9 $S9 $A5 $F10 $S10 $A5 $F11 $S11 $A5 $F12 $S12 $A5 $F13 $S13 $A5
+  expect_pass "(S1) the full 0001-0014 chain applies strictly on a pristine tree" "" chain "$PROOT" patched 14 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5 $F6 $S6 $A5 $F7 $S7 $A5 $F8 $S8 $A5 $F9 $S9 $A5 $F10 $S10 $A5 $F11 $S11 $A5 $F12 $S12 $A5 $F13 $S13 $A5 $F14 $S14 $A5
+  expect_fail "(0014) variant patched with 0014 missing from the chain fails at the socket-broadcast.c blob" "the final socket-broadcast.c blob is 99736ac2a1bbdedee44ec5c4fe69daed9c6d00a1, variant patched expects f1cfbbaf60f0ff1873294196dc9e04c5a7c539a7" chain "$PROOT" patched 13 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5 $F6 $S6 $A5 $F7 $S7 $A5 $F8 $S8 $A5 $F9 $S9 $A5 $F10 $S10 $A5 $F11 $S11 $A5 $F12 $S12 $A5 $F13 $S13 $A5
   expect_fail "(0013) variant patched with 0013 missing from the chain fails at the display.c blob" "the final display.c blob is ed194d8d249887da1c02cb8c29afe3a15a230acc, variant patched expects 4ec19d2cb47ea0ff543471c1c84b967029756386" chain "$PROOT" patched 12 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5 $F6 $S6 $A5 $F7 $S7 $A5 $F8 $S8 $A5 $F9 $S9 $A5 $F10 $S10 $A5 $F11 $S11 $A5 $F12 $S12 $A5
-  expect_fail "(0007) variant patched with 0007 missing from the chain fails at the first vnc file blob (client.c)" "the final vnc/client.c blob is" chain "$PROOT" patched 6 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5 $F6 $S6 $A5
+  expect_fail "(0007) variant patched with 0007 missing from the chain fails at the first vnc file blob (client.c)" "the final vnc/client.c blob is" chain "$PROOT" patched 13 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5 $F6 $S6 $A5 $F8 $S8 $A5 $F9 $S9 $A5 $F10 $S10 $A5 $F11 $S11 $A5 $F12 $S12 $A5 $F13 $S13 $A5 $F14 $S14 $A5
   expect_fail "(0006) variant patched with 0006 missing from the chain fails at the ssh.c blob" "the final ssh.c blob is 37bd9d7022f4140cacac5a178d07d352c432e5dc, variant patched expects 911b510cd6f08370770667addfa2192bec94a1e7" chain "$PROOT" patched 5 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F4 $S4 $A3 $F5 $S5 $A5
   expect_fail "(0006) the proof control patched3 with 0006 applied fails at the ssh.c blob" "variant patched3 expects 37bd9d7022f4140cacac5a178d07d352c432e5dc" chain "$PROOT" patched3 4 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3 $F6 $S6 $A3
   expect_pass "(S1) the 0001-0003 chain is accepted for the proof control patched3" "" chain "$PROOT" patched3 3 $F1 $S1 $A1 $F2 $S2 $A2 $F3 $S3 $A3
@@ -669,13 +670,13 @@ PY
   expect_pass "(CTX) the build script's context passes its own mode check (--no-build)" "context-modes: " "$SRCB" patched --no-build
   unset GUACAMOLE_SERVER_SRC
 else
-  skipped=$((skipped + 11)); echo "SKIPPED: 11 source-tree proofs (set GUACD_TEST_UPSTREAM_CLONE to a clone of apache/guacamole-server)"
+  skipped=$((skipped + 12)); echo "SKIPPED: 12 source-tree proofs (set GUACD_TEST_UPSTREAM_CLONE to a clone of apache/guacamole-server)"
 fi
 
 # --- source mode of build-guacd-image and of the gate, with a stub docker
 SM="$WORK/sm"; rm -rf "$SM"; mkdir -p "$SM/rec" "$SM/bin"
 PINSHA="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$ROOT/SOURCE-PINS")"
-P1="$(sed -n 's/^patch.1.sha256=//p' "$ROOT/SOURCE-PINS")"; P2="$(sed -n 's/^patch.2.sha256=//p' "$ROOT/SOURCE-PINS")"; P3="$(sed -n 's/^patch.3.sha256=//p' "$ROOT/SOURCE-PINS")"; P4="$(sed -n 's/^patch.4.sha256=//p' "$ROOT/SOURCE-PINS")"; P5="$(sed -n 's/^patch.5.sha256=//p' "$ROOT/SOURCE-PINS")"; P6="$(sed -n 's/^patch.6.sha256=//p' "$ROOT/SOURCE-PINS")"; P7="$(sed -n 's/^patch.7.sha256=//p' "$ROOT/SOURCE-PINS")"; P8="$(sed -n 's/^patch.8.sha256=//p' "$ROOT/SOURCE-PINS")"; P9="$(sed -n 's/^patch.9.sha256=//p' "$ROOT/SOURCE-PINS")"; P10="$(sed -n 's/^patch.10.sha256=//p' "$ROOT/SOURCE-PINS")"; P11="$(sed -n 's/^patch.11.sha256=//p' "$ROOT/SOURCE-PINS")"; P12="$(sed -n 's/^patch.12.sha256=//p' "$ROOT/SOURCE-PINS")"; P13="$(sed -n 's/^patch.13.sha256=//p' "$ROOT/SOURCE-PINS")"
+P1="$(sed -n 's/^patch.1.sha256=//p' "$ROOT/SOURCE-PINS")"; P2="$(sed -n 's/^patch.2.sha256=//p' "$ROOT/SOURCE-PINS")"; P3="$(sed -n 's/^patch.3.sha256=//p' "$ROOT/SOURCE-PINS")"; P4="$(sed -n 's/^patch.4.sha256=//p' "$ROOT/SOURCE-PINS")"; P5="$(sed -n 's/^patch.5.sha256=//p' "$ROOT/SOURCE-PINS")"; P6="$(sed -n 's/^patch.6.sha256=//p' "$ROOT/SOURCE-PINS")"; P7="$(sed -n 's/^patch.7.sha256=//p' "$ROOT/SOURCE-PINS")"; P8="$(sed -n 's/^patch.8.sha256=//p' "$ROOT/SOURCE-PINS")"; P9="$(sed -n 's/^patch.9.sha256=//p' "$ROOT/SOURCE-PINS")"; P10="$(sed -n 's/^patch.10.sha256=//p' "$ROOT/SOURCE-PINS")"; P11="$(sed -n 's/^patch.11.sha256=//p' "$ROOT/SOURCE-PINS")"; P12="$(sed -n 's/^patch.12.sha256=//p' "$ROOT/SOURCE-PINS")"; P13="$(sed -n 's/^patch.13.sha256=//p' "$ROOT/SOURCE-PINS")"; P14="$(sed -n 's/^patch.14.sha256=//p' "$ROOT/SOURCE-PINS")"
 COMMIT="$(sed -n 's/^guacamole-server.commit=//p' "$ROOT/SOURCE-PINS")"
 SID="sha256:$(printf '5%.0s' $(seq 64))"; OTHER="sha256:$(printf '6%.0s' $(seq 64))"
 mkrec() { # mkrec <dir> <variant> <id> <tag> <patches> : write a stage-1 record
@@ -689,11 +690,11 @@ json.dump([{"Id": i, "Config": {"Labels": {"guacd-tzdata.source.commit": commit,
 PY
 }
 TAGP="local-source-build:$PINSHA"; TAGC="local-source-build:$PINSHA-control"
-mkrec "$SM/rec" patched "$SID" "$TAGP" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13"
-mkinspect "$SM/inspect-ok.json" "$SID" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13"
+mkrec "$SM/rec" patched "$SID" "$TAGP" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13 $P14"
+mkinspect "$SM/inspect-ok.json" "$SID" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13 $P14"
 mkinspect "$SM/inspect-fewer.json" "$SID" "$P1 $P2 $P3"
 mkinspect "$SM/inspect-p3.json" "$SID" "$P1 $P2 $P3"
-mkinspect "$SM/inspect-other.json" "$OTHER" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13"
+mkinspect "$SM/inspect-other.json" "$OTHER" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13 $P14"
 cat > "$SM/bin/docker" <<'STUBEOF'
 #!/usr/bin/env bash
 # stub for source mode: logs every call; never pulls
@@ -726,8 +727,8 @@ if [[ $rc -eq 0 && "$out" == *"ok: source base (patched) base-name=$TAGP"* && "$
    && "$(cat "$SM/log")" != *"docker pull"* && "$(cat "$SM/log")" != *"--target probe"* && "$(cat "$SM/log")" == *"BASE_DIGEST=$SID"* ]]; then
   ok "(S2) source mode builds on the recorded local ID: no pull, no probe, tzdata from SOURCE-PINS"
 else bad "(S2) source mode happy path" "rc=$rc $out $(cat "$SM/log")"; fi
-if [[ "$(cat "$SM/log")" == *"--build-arg MODE=patched-source"* && "$(cat "$SM/log")" == *"--build-arg PATCH_SET=0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013"* ]]; then
-  ok "(L1) source mode passes mode patched-source and patch set 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013 to the build"
+if [[ "$(cat "$SM/log")" == *"--build-arg MODE=patched-source"* && "$(cat "$SM/log")" == *"--build-arg PATCH_SET=0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014"* ]]; then
+  ok "(L1) source mode passes mode patched-source and patch set 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014 to the build"
 else bad "(L1) source mode label arguments" "$(cat "$SM/log")"; fi
 expect_fail "(M-5) a tag that was moved after the ID checks fails before the build" "now points at '$OTHER', not at the recorded $SID" env SHIM_TAG_ID="$OTHER" bash -c "$(declare -f src_build); SM='$SM'; SID='$SID'; BUILD='$BUILD'; src_build inspect-ok.json '$SM/rec'"
 expect_fail "(S2) a wrong image ID (the local image is another one) fails" "source base: the local image is $OTHER, expected the recorded $SID" src_build inspect-other.json "$SM/rec"
@@ -736,11 +737,11 @@ expect_fail "(S2) a patches label with one SHA-256 fewer than SOURCE-PINS fails"
 expect_fail "(S2) a docker-container driver fails" "the buildx builder driver is 'docker-container'" src_build inspect-ok.json "$SM/rec" docker-container
 expect_fail "(S2) an image that is not present locally fails (no pull)" "is not present locally (source mode never pulls)" src_build none "$SM/rec"
 SID_OVERRIDE="sha256:abc" expect_fail "(S2) a malformed GUACD_SOURCE_BASE_ID fails" "GUACD_SOURCE_BASE_ID is not sha256:<64 hex>" src_build inspect-ok.json "$SM/rec"
-mkrec "$SM/rec-badtag" patched "$SID" "local-source-build:$(printf 'd%.0s' $(seq 64))" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13"
+mkrec "$SM/rec-badtag" patched "$SID" "local-source-build:$(printf 'd%.0s' $(seq 64))" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13 $P14"
 expect_fail "(S2) a record tag that is not the SOURCE-PINS hash fails" "source base: record tag local-source-build:" src_build inspect-ok.json "$SM/rec-badtag"
 mkrec "$SM/rec-ctl" control "$SID" "$TAGP" "none"
 expect_fail "(S2) a record of variant control carrying the patched tag fails" "source base: record tag $TAGP is not $TAGC" src_build inspect-ok.json "$SM/rec-ctl"
-mkrec "$SM/rec-two" patched "$SID" "$TAGP" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13"; mkrec "$SM/rec-two" control "$SID" "$TAGC" "none"
+mkrec "$SM/rec-two" patched "$SID" "$TAGP" "$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13 $P14"; mkrec "$SM/rec-two" control "$SID" "$TAGC" "none"
 expect_fail "(S2) two records for one ID fail" "2 stage-1 record(s) for $SID" src_build inspect-ok.json "$SM/rec-two"
 TAG3="local-source-build:$PINSHA-patched3"
 mkrec "$SM/rec-p3" patched3 "$SID" "$TAG3" "$P1 $P2 $P3"
@@ -749,7 +750,7 @@ out="$(src_build inspect-p3.json "$SM/rec-p3" 2>&1)"; rc=$?
 if [[ "$(cat "$SM/log")" == *"--build-arg MODE=patched3-source"* && "$(cat "$SM/log")" == *"--build-arg PATCH_SET=0001+0002+0003 "* ]]; then
   ok "(L1) a patched3 base is labelled patched3-source with patch set 0001+0002+0003"
 else bad "(L1) patched3 label arguments" "$(cat "$SM/log")"; fi
-expect_fail "(0004) a patched3 record carrying the thirteen-patch label of variant patched is refused" "source base: label guacd-tzdata.source.patches is '$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13', SOURCE-PINS says '$P1 $P2 $P3'" src_build inspect-ok.json "$SM/rec-p3"
+expect_fail "(0004) a patched3 record carrying the fourteen-patch label of variant patched is refused" "source base: label guacd-tzdata.source.patches is '$P1 $P2 $P3 $P4 $P5 $P6 $P7 $P8 $P9 $P10 $P11 $P12 $P13 $P14', SOURCE-PINS says '$P1 $P2 $P3'" src_build inspect-ok.json "$SM/rec-p3"
 mkrec "$SM/rec-p3bad" patched3 "$SID" "$TAGP" "$P1 $P2 $P3"
 expect_fail "(0004) a patched3 record with the product tag is refused" "source base: record tag $TAGP is not $TAG3" src_build inspect-p3.json "$SM/rec-p3bad"
 out="$(env PATH="$SM/bin:$PATH" "$BUILD" 2>&1)"; [[ "$out" == *usage* ]] && ok "(S2) without GUACD_SOURCE_BASE_ID the normal path is untouched (usage shown)" || bad "(S2) normal path" "$out"
@@ -777,14 +778,14 @@ mode_gate() { # mode_gate <label mode> <label patch-set> <inspect file> <record 
   env PATH="$MD/bin:$PATH" SHIM_MODE="$1" SHIM_PSET="$2" SHIM_INSPECT="$SM/$3" GUACD_SOURCE_BASE_ID="$SID" GUACD_SOURCE_RECORD_DIR="$4" \
     ${5:+GUACD_EXPECT_MODE="$5"} "$GATE" --check-mode "src:image" "$SID"
 }
-expect_pass "(I-2) source mode: the label of the recorded variant and its patch set pass" "ok: mode label (patched-source, patch set 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013)" mode_gate patched-source 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013 inspect-ok.json "$SM/rec" patched-source
-expect_fail "(I-2) source mode: a label of another variant (control-source) on a patched base fails" "mode: label guacd-tzdata.mode is 'control-source', expected patched-source" mode_gate control-source 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013 inspect-ok.json "$SM/rec"
+expect_pass "(I-2) source mode: the label of the recorded variant and its patch set pass" "ok: mode label (patched-source, patch set 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014)" mode_gate patched-source 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014 inspect-ok.json "$SM/rec" patched-source
+expect_fail "(I-2) source mode: a label of another variant (control-source) on a patched base fails" "mode: label guacd-tzdata.mode is 'control-source', expected patched-source" mode_gate control-source 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014 inspect-ok.json "$SM/rec"
 expect_fail "(I-2) source mode: an unknown label fails" "mode: label guacd-tzdata.mode is 'upstream-tzdata', expected patched-source" mode_gate upstream-tzdata none inspect-ok.json "$SM/rec"
-expect_fail "(I-2) source mode: GUACD_EXPECT_MODE that differs from the recorded variant fails" "mode: GUACD_EXPECT_MODE is 'control-source' but the base is the recorded patched-source one" mode_gate patched-source 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013 inspect-ok.json "$SM/rec" control-source
+expect_fail "(I-2) source mode: GUACD_EXPECT_MODE that differs from the recorded variant fails" "mode: GUACD_EXPECT_MODE is 'control-source' but the base is the recorded patched-source one" mode_gate patched-source 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014 inspect-ok.json "$SM/rec" control-source
 expect_fail "(I-2) source mode: a patched3 record with the patched-source label fails (label/record mismatch)" "mode: label guacd-tzdata.mode is 'patched-source', expected patched3-source" mode_gate patched-source 0001+0002+0003 inspect-p3.json "$SM/rec-p3"
 expect_pass "(I-2) source mode: a patched3 record with the patched3-source label and its patch set passes" "ok: mode label (patched3-source, patch set 0001+0002+0003)" mode_gate patched3-source 0001+0002+0003 inspect-p3.json "$SM/rec-p3"
-expect_fail "(I-2) source mode: a wrong patch-set label fails" "mode: label guacd-tzdata.patch-set is '0001+0002+0003', expected 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013" mode_gate patched-source 0001+0002+0003 inspect-ok.json "$SM/rec"
-expect_fail "(I-2) source mode: a missing patch-set label fails" "mode: label guacd-tzdata.patch-set is '', expected 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013" mode_gate patched-source "" inspect-ok.json "$SM/rec"
+expect_fail "(I-2) source mode: a wrong patch-set label fails" "mode: label guacd-tzdata.patch-set is '0001+0002+0003', expected 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014" mode_gate patched-source 0001+0002+0003 inspect-ok.json "$SM/rec"
+expect_fail "(I-2) source mode: a missing patch-set label fails" "mode: label guacd-tzdata.patch-set is '', expected 0001+0002+0003+0004+0005+0006+0007+0008+0009+0010+0011+0012+0013+0014" mode_gate patched-source "" inspect-ok.json "$SM/rec"
 up_gate() { env PATH="$MD/bin:$PATH" SHIM_MODE="$1" SHIM_PSET="$2" "$GATE" --check-mode "up:image" "guacamole/guacd@sha256:$(printf '1%.0s' $(seq 64))"; }
 expect_pass "(I-2) upstream mode: upstream-tzdata and none pass" "ok: mode label (upstream-tzdata, patch set none)" up_gate upstream-tzdata none
 expect_fail "(I-2) upstream mode: a patched-source label fails" "mode: label guacd-tzdata.mode is 'patched-source', expected upstream-tzdata" up_gate patched-source none
